@@ -18,6 +18,7 @@ struct VastraApp: App {
                 .tint(Theme(store.palette).accent)
                 .onOpenURL { url in router.open(url) }
                 .onChange(of: phase) { p in
+                    if Diag.enabled { Diag.log("phase \(p == .active ? "active" : p == .inactive ? "inactive" : "background") footprint=\(Diag.footprintMB()) MB") }
                     if p != .active { store.saveNow() }
                     if p == .active { store.tagPending() }
                 }

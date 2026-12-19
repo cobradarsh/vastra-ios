@@ -20,6 +20,13 @@ enum Diag {
         enabled = FileManager.default.fileExists(atPath: Paths.caches.appendingPathComponent("vs-diag").path)
         guard enabled else { return }
         log("launch \(Bundle.main.version) (\(Bundle.main.build)) ios=\(UIDevice.current.systemVersion) home=\(NSHomeDirectory())")
+        // How the app's life goes, to tell a crash from being closed: memory warnings, the end, crash signals.
+        let nc = NotificationCenter.default
+        _ = nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            log("memory warning footprint=\(footprintMB()) MB")
+        }
+        _ = nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in log("will terminate") }
+        installCrashLog()
         // Command file: the app takes the file (deletes it) and runs each line, so the sender can see it was read.
         DispatchQueue.main.async {
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
@@ -28,6 +35,43 @@ enum Diag {
                 for line in s.split(separator: "\n").map({ String($0).trimmed }) where !line.isEmpty {
                     if let u = URL(string: "vastra://_diag/" + line) { Task { @MainActor in handle(u) } }
                 }
+            }
+        }
+    }
+
+    /// The app's memory footprint (what the system's memory limit counts), in MB.
+    static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
+    }
+
+    // A crash signal writes one line to the log (with nothing but `write`, the one thing safe to do there) and
+    // then ends the app as it would have.
+    private static var crashFD: Int32 = -1
+    private static var crashLine: UnsafeMutablePointer<UInt8>?
+    private static var crashLength = 0
+
+    private static func installCrashLog() {
+        let text = Array("---------------------- CRASH signal 00\n".utf8)
+        crashFD = open(logURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        guard crashFD >= 0 else { return }
+        let line = UnsafeMutablePointer<UInt8>.allocate(capacity: text.count)
+        line.initialize(from: text, count: text.count)
+        crashLine = line
+        crashLength = text.count
+        for sig in [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE] {
+            signal(sig) { s in
+                if let b = Diag.crashLine, Diag.crashFD >= 0 {
+                    b[Diag.crashLength - 3] = UInt8(48 + (s / 10) % 10)
+                    b[Diag.crashLength - 2] = UInt8(48 + s % 10)
+                    _ = write(Diag.crashFD, b, Diag.crashLength)
+                }
+                signal(s, SIG_DFL)
+                raise(s)
             }
         }
     }
