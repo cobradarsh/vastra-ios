@@ -469,7 +469,7 @@ enum Demo {
     }
 
     /// A closed shape through grid points (100 x 120 grid, `k` pixels a unit) with softly rounded corners.
-    private static func shape(_ pts: [(CGFloat, CGFloat)], r: CGFloat = 1.2, k: CGFloat = 6) -> UIBezierPath {
+    nonisolated private static func shape(_ pts: [(CGFloat, CGFloat)], r: CGFloat = 1.2, k: CGFloat = 6) -> UIBezierPath {
         let p = pts.map { CGPoint(x: $0.0 * k, y: $0.1 * k) }
         let path = CGMutablePath()
         let n = p.count
@@ -479,7 +479,7 @@ enum Demo {
         return UIBezierPath(cgPath: path)
     }
 
-    private static func line(_ pts: [(CGFloat, CGFloat)], k: CGFloat = 6) -> UIBezierPath {
+    nonisolated private static func line(_ pts: [(CGFloat, CGFloat)], k: CGFloat = 6) -> UIBezierPath {
         let path = UIBezierPath()
         for (i, q) in pts.enumerated() {
             let pt = CGPoint(x: q.0 * k, y: q.1 * k)

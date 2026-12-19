@@ -602,7 +602,9 @@ func testHTTP(_ base: String) async {
         let v = Answers.venue(r.text)
         check(v?.found == true && v?.openAtTime == "yes" && v?.sources.count == 1 && v?.notes == ["Book the terrace."], "venue read: \(String(describing: v))")
         check(r.input == 1000 && r.output == 500 && r.cacheRead == 200 && r.searches == 1, "token counts")
-        check(abs(r.cost - (1000 * 4 + 500 * 20 + 200 * 0.2) / 1_000_000 - 0.01) < 0.000001, "cost: \(r.cost)")
+        let tokens: Double = (1000.0 * 4 + 500.0 * 20 + 200.0 * 0.2) / 1_000_000
+        let expected: Double = tokens + 0.01
+        check(abs(r.cost - expected) < 0.000001, "cost: \(r.cost)")
     case .failure(let e):
         check(false, "venue research: \(e)")
     }
