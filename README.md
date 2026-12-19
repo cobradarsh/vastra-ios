@@ -72,5 +72,8 @@ keys), Bing Images and Open-Meteo, so the tests and the simulator run never send
 Test hooks are off unless `Library/Caches/vs-diag` exists in the app's container; then `vastra://_diag/<command>`
 (or lines in `Library/Caches/vs-diag-cmd`) runs them, with results in `Library/Caches/vs-diag.log`. `demo` shows
 invented data (drawn in code, never saved); demo requests stay offline unless a stand-in key is set or `live?on=1`
-is sent. The log holds counts and kinds only, never your pictures, notes or key. `tools/phone.sh` drives the
-hooks on the jailbroken phone over SSH.
+is sent. The log holds counts and kinds only, never your pictures, notes or key. With the hooks on, the log also
+notes each move between the foreground and background with the app's memory use, memory warnings and crash
+signals. `tools/phone.sh` drives the hooks on the jailbroken phone over SSH; `tools/phone_pass.sh
+tools/steps_basic.txt` runs one whole check while the phone is unlocked (demo data on every screen, the keychain,
+the iOS 16 picture paths, the real weather and venue-picture lookups) and takes the hooks away afterwards.

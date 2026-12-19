@@ -11,7 +11,7 @@ P=tools/phone.sh
 STEPS="${1:?steps file}"
 mkdir -p shots
 echo "waiting for the phone to be unlocked (leave it on the Home Screen)…"
-end=$((SECONDS + 300))
+end=$((SECONDS + ${WAIT:-300}))
 # 1. A data folder with the marker in it (the app looks for it when it starts).
 until bash $P enable </dev/null >/dev/null 2>&1; do
     [ $SECONDS -lt $end ] || { echo "gave up: the app never opened (is the phone unlocked?)"; exit 1; }

@@ -451,6 +451,30 @@ struct Meter: View {
 }
 
 /// A picture the app keeps, loaded off the main thread.
+/// Loads the picture for one StoredImage. It is started from the view's body, not from `.task` or `.onAppear`:
+/// iOS 16 does not tell a view that it appeared when it goes on screen in the same moment as a switch of tabs
+/// (new demo pieces, the look sent to the mirror), and the picture then never came.
+final class StoredImageLoader: ObservableObject {
+    @Published private(set) var image: UIImage?
+    private var imagePath = ""
+    private var key = ""
+
+    func load(_ images: ImageStore, _ path: String, maxEdge: Int, version: Int) {
+        let k = "\(path)#\(maxEdge)#\(version)"
+        guard k != key else { return }
+        key = k
+        Task { @MainActor in
+            let img = await images.image(path, maxEdge: maxEdge)
+            guard self.key == k else { return }
+            self.imagePath = path
+            self.image = img
+        }
+    }
+
+    /// The loaded picture, if it is this path's (a view that is given another path keeps nothing stale).
+    func current(_ path: String) -> UIImage? { imagePath == path ? image : nil }
+}
+
 struct StoredImage: View {
     @EnvironmentObject private var store: Store
     @Environment(\.theme) private var t
@@ -458,21 +482,19 @@ struct StoredImage: View {
     var maxEdge = 600
     var fill = false
 
-    @State private var image: UIImage?
+    @StateObject private var loader = StoredImageLoader()
     @State private var version = 0
 
     var body: some View {
+        let _ = loader.load(store.images, path, maxEdge: maxEdge, version: version)
         ZStack {
-            if let img = image ?? store.images.cached(path, maxEdge: maxEdge) {
+            if let img = loader.current(path) ?? store.images.cached(path, maxEdge: maxEdge) {
                 Image(uiImage: img)
                     .resizable()
                     .aspectRatio(contentMode: fill ? .fill : .fit)
             } else {
                 Rectangle().fill(t.text.opacity(0.05))
             }
-        }
-        .task(id: "\(path)#\(version)") {
-            image = await store.images.image(path, maxEdge: maxEdge)
         }
         .onReceive(NotificationCenter.default.publisher(for: .vsImageChanged)) { note in
             // Saved (or replaced) after this view appeared: load it again.
