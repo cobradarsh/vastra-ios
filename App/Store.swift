@@ -31,7 +31,10 @@ final class Store: ObservableObject {
         didSet { Pref.d.set(themeID, forKey: Pref.theme) }
     }
     /// Requests in flight, by the id of the occasion, mirror check or "tag".
-    @Published var progress: [UUID: Progress] = [:]
+    @Published var progress: [UUID: Progress] = [:] {
+        // The screen stays on while the stylist works: a phone that locks itself would cut the answer off.
+        didSet { if progress.isEmpty != oldValue.isEmpty { UIApplication.shared.isIdleTimerDisabled = !progress.isEmpty } }
+    }
     /// Pieces being catalogued by the stylist right now.
     @Published var tagging: Set<UUID> = []
     /// Pieces whose pictures are being prepared (cut-out, thumbnail).

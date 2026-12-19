@@ -54,13 +54,9 @@ extension Store {
     }
 
     /// Keeps a request going for a while after the owner switches apps.
-    private func background(_ name: String) -> UIBackgroundTaskIdentifier {
-        UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: nil)
-    }
+    private func background(_ name: String) -> BackgroundTime { BackgroundTime(name) }
 
-    private func end(_ task: UIBackgroundTaskIdentifier) {
-        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
-    }
+    private func end(_ task: BackgroundTime) { task.end() }
 
     // MARK: Cataloguing
 
@@ -486,5 +482,22 @@ extension Store {
         data.profile = Answers.learn(data.profile, from: r, date: check(id)?.date ?? Date(), overwrite: true)
         save()
         say("Profile updated from this check")
+    }
+}
+
+/// A request's extra time after the owner switches apps (iOS gives about half a minute). When it runs out, the time
+/// is handed back (the request then fails and says so): iOS stops an app that keeps it past the end.
+@MainActor
+final class BackgroundTime {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [self] in end() }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

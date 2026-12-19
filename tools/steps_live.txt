@@ -1,0 +1,26 @@
+# ONE live occasion, paid on the owner's own key: run only after they said yes to it, with the cost.
+# The wardrobe and profile are the invented demo ones; the venue is a public place. Stops before anything paid when
+# no key is saved in Me within 10 minutes.
+diag state
+until 600 keystate length=[1-9]
+diag demo?tab=ask
+diag estimate
+diag live?on=1
+diag runask?text=A%20date%20at%20Bier%20Library%2C%20Koramangala%2C%20tonight%20at%208%20pm&activity=Dinner
+waitfor 30 runask started
+waitfor 600 ask done|ask failed
+diag live?on=0
+diag ask?index=0
+snap l01-ask-top 3
+diag scroll?to=venue
+snap l02-venue
+diag scroll?to=read
+snap l03-read
+diag scroll?to=look1
+snap l04-look1
+diag scroll?to=look2
+snap l05-look2
+diag scroll?to=avoid
+snap l06-avoid
+diag state
+log 60

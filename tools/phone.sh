@@ -20,6 +20,8 @@ OUT="${VASTRA_SHOTS:-./shots}"
 META=.com.apple.mobile_container_manager.metadata.plist
 
 container() {
+    # VASTRA_CONTAINER (set by phone_pass.sh) saves the slow search through every app's data folder.
+    if [ -n "${VASTRA_CONTAINER:-}" ]; then echo "$VASTRA_CONTAINER"; return; fi
     $SSH "for f in $ROOT/var/mobile/Containers/Data/Application/*/$META; do \
             if grep -q -a '$BID' \"\$f\"; then dirname \"\$f\"; break; fi; done"
 }
