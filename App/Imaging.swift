@@ -63,6 +63,11 @@ enum Imaging {
 }
 
 /// The pictures the app keeps, by path inside its folder ("items/<id>.jpg"). The demo data has a folder of its own.
+extension Notification.Name {
+    /// A picture was saved or removed (object: its path), so views showing it load it again.
+    static let vsImageChanged = Notification.Name("vs.imageChanged")
+}
+
 final class ImageStore {
     var root: URL
     private let cache = NSCache<NSString, UIImage>()
@@ -81,12 +86,19 @@ final class ImageStore {
         try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: u, options: [.atomic])
         for k in ["", "@s", "@m", "@l"] { cache.removeObject(forKey: (rel + k) as NSString) }
+        changed(rel)
     }
 
     func remove(_ rel: String) {
         guard !rel.isEmpty else { return }
         try? FileManager.default.removeItem(at: url(rel))
         for k in ["", "@s", "@m", "@l"] { cache.removeObject(forKey: (rel + k) as NSString) }
+        changed(rel)
+    }
+
+    /// Tells the screens (a screen can open before its picture is saved, as a new mirror check does).
+    private func changed(_ rel: String) {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .vsImageChanged, object: rel) }
     }
 
     func clearCache() { cache.removeAllObjects() }

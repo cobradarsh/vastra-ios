@@ -90,6 +90,83 @@ enum Catalog {
         return out
     }
 
+    /// Text with each wardrobe reference given its name, for display. Words beside a reference that its name
+    /// already says are left out, so "the [L1] chinos" and "stone chinos [L1]" both read "stone chinos" when L1
+    /// is called "stone chinos". Names are lower case except at the start of a sentence; an unknown code stays
+    /// as it is.
+    static func named(_ text: String, name: (String) -> String?) -> [(text: String, code: String?)] {
+        var out: [(text: String, code: String?)] = []
+        var lastWords: Set<String> = []
+        for seg in segments(text) {
+            guard let code = seg.code else {
+                out.append((lastWords.isEmpty ? seg.text : dropLeading(seg.text, in: lastWords), nil))
+                lastWords = []
+                continue
+            }
+            guard let full = name(code)?.trimmed, !full.isEmpty else {
+                out.append((seg.text, code))
+                lastWords = []
+                continue
+            }
+            let words = nameWords(full)
+            if let prev = out.last, prev.code == nil { out[out.count - 1].text = dropTrailing(prev.text, in: words) }
+            let before = out.map { $0.text }.joined().trimmingCharacters(in: .whitespaces)
+            let start = before.isEmpty || ".!?\n".contains(before.last ?? ".")
+            out.append((start ? full.lowercased().capitalizedFirst : full.lowercased(), code))
+            lastWords = words
+        }
+        return out
+    }
+
+    private static let joiners: Set<String> = ["a", "an", "the", "and", "or", "with", "in", "on", "of", "for", "to", "at",
+                                               "by", "over", "under", "your", "my", "his", "her", "their", "is", "are",
+                                               "it", "its", "this", "that", "from", "as", "into", "plus"]
+
+    private static func isWordChar(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "-" }
+
+    /// "Loafers" and "loafer" count as the same word.
+    private static func stem(_ w: String) -> String {
+        let l = w.lowercased()
+        return l.count > 3 && l.hasSuffix("s") && !l.hasSuffix("ss") ? String(l.dropLast()) : l
+    }
+
+    private static func nameWords(_ name: String) -> Set<String> {
+        Set(name.split(whereSeparator: { !isWordChar($0) }).map { stem(String($0)) }).subtracting(joiners)
+    }
+
+    private static func repeats(_ word: String, _ names: Set<String>) -> Bool {
+        let k = stem(word)
+        return !joiners.contains(k) && names.contains(k)
+    }
+
+    /// " chinos keep it" after a name holding "chinos": " keep it".
+    private static func dropLeading(_ s: String, in names: Set<String>) -> String {
+        var chars = Array(s)
+        for _ in 0..<3 {
+            var start = 0
+            while start < chars.count, chars[start] == " " { start += 1 }
+            var end = start
+            while end < chars.count, isWordChar(chars[end]) { end += 1 }
+            guard start < end, repeats(String(chars[start..<end]), names) else { break }
+            chars.removeSubrange(0..<end)
+        }
+        return String(chars)
+    }
+
+    /// "Wear the navy shirt " before a name holding "navy" and "shirt": "Wear the ".
+    private static func dropTrailing(_ s: String, in names: Set<String>) -> String {
+        var chars = Array(s)
+        for _ in 0..<4 {
+            var end = chars.count
+            while end > 0, chars[end - 1] == " " { end -= 1 }
+            var start = end
+            while start > 0, isWordChar(chars[start - 1]) { start -= 1 }
+            guard start < end, repeats(String(chars[start..<end]), names) else { break }
+            chars.removeSubrange(start..<chars.count)
+        }
+        return String(chars)
+    }
+
     static func refs(in text: String) -> [String] {
         var seen = Set<String>()
         return segments(text).compactMap { $0.code }.filter { seen.insert($0).inserted }

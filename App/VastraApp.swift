@@ -146,6 +146,19 @@ struct RootView: View {
             .tabItem { Label("Me", systemImage: "person.crop.circle") }
             .tag(MainTab.me)
         }
+        .overlay {
+            // A soft fade under the status bar, so content scrolled up does not run into the clock.
+            GeometryReader { g in
+                LinearGradient(stops: [.init(color: t.bg.opacity(0.9), location: 0),
+                                       .init(color: t.bg.opacity(0.7), location: 0.55),
+                                       .init(color: t.bg.opacity(0), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: g.safeAreaInsets.top + 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+        }
         .overlay(alignment: .bottom) {
             if let toast = store.toast {
                 ToastView(toast: toast)

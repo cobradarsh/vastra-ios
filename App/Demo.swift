@@ -97,6 +97,11 @@ enum Demo {
         try? fm.createDirectory(at: Paths.demo, withIntermediateDirectories: true)
         let now = Date()
         let cal = Calendar.current
+        /// A local time some days back (checks are taken at believable hours, whenever the demo is shown).
+        func daysAgo(_ days: Int, _ hour: Int, _ minute: Int) -> Date {
+            let day = cal.date(byAdding: .day, value: -days, to: now) ?? now
+            return cal.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+        }
         var d = AppData()
 
         var p = StyleProfile()
@@ -148,7 +153,7 @@ enum Demo {
 
         // Mirror checks: a recent one with a conversation, and an older one.
         var c1 = MirrorCheck()
-        c1.date = now.addingTimeInterval(-26 * 3600)
+        c1.date = daysAgo(1, 17, 50)
         c1.taken = c1.date
         c1.occasion = "Dinner with friends on a rooftop"
         c1.status = .done
@@ -167,7 +172,7 @@ enum Demo {
         }
 
         var c2 = MirrorCheck()
-        c2.date = now.addingTimeInterval(-4 * 86_400 - 5 * 3600)
+        c2.date = daysAgo(4, 9, 10)
         c2.taken = c2.date
         c2.occasion = "Office, a client meeting"
         c2.status = .done

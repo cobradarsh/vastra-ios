@@ -111,11 +111,8 @@ struct RefText: View {
     var color: Color?
 
     var body: some View {
-        Catalog.segments(text).reduce(Text("")) { acc, seg in
-            if let code = seg.code {
-                let name = store.item(code: code)?.displayName.lowercased() ?? code
-                return acc + Text(name).fontWeight(.semibold).foregroundColor(t.accent)
-            }
+        Catalog.named(text, name: { store.item(code: $0)?.displayName }).reduce(Text("")) { acc, seg in
+            if seg.code != nil { return acc + Text(seg.text).fontWeight(.semibold).foregroundColor(t.accent) }
             return acc + Text(seg.text)
         }
         .font(font)

@@ -1,8 +1,8 @@
-name: Simulator check (iOS 16)
+name: Simulator check (oldest iOS)
 
-# Every screen photographed in the iOS Simulator with invented demo data (the oldest iOS from 16 up, on a Pro Max:
-# closest to the iOS 16.5 phone), and the request paths run against the stand-in services. Runs on every push of
-# the app, and by hand.
+# Every screen photographed in the iOS Simulator with invented demo data (the oldest iOS from 16 up on the machine,
+# on a Pro Max: the closest to the iOS 16.5 phone; on macos-15-intel that is iOS 18.5), and the request paths run
+# against the stand-in services. Runs on every push of the app, and by hand.
 on:
   workflow_dispatch:
   push:

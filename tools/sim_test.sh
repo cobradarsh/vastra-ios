@@ -5,7 +5,8 @@
 # follow-ups, and a refused key. Meant for the build machine; nothing real is sent anywhere.
 # Results: build-sim/shots/*.png, build-sim/vs-diag.log, build-sim/mock.log, build-sim/crashes/.
 #
-#   bash tools/sim_test.sh                  the oldest iOS from 16 up, on a Pro Max (closest to the 16.5 phone)
+#   bash tools/sim_test.sh                  the oldest iOS from 16 up on this machine, on a Pro Max (closest to the
+#                                           16.5 phone; GitHub's macos-15-intel machines start at iOS 18.5)
 #   VASTRA_SIM=newest bash tools/sim_test.sh  the newest iOS on this machine that has a Pro Max
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -88,7 +89,8 @@ xcrun simctl bootstatus "$DEV" -b
 xcrun simctl ui "$DEV" appearance dark
 xcrun simctl status_bar "$DEV" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 2>/dev/null || true
 xcrun simctl install "$DEV" "$APP"
-xcrun simctl launch "$DEV" "$BID" -AppleLocale en_IN -AppleLanguages "(en-IN)"
+# The app runs on India time, as on the owner's phones (the build machine is on UTC).
+SIMCTL_CHILD_TZ=Asia/Kolkata xcrun simctl launch "$DEV" "$BID" -AppleLocale en_IN -AppleLanguages "(en-IN)"
 set +e
 sleep 10
 shot0() { xcrun simctl io "$DEV" screenshot "$SHOTS/$1.png" >/dev/null 2>&1 || echo "screenshot $1 failed"; }
@@ -103,7 +105,7 @@ CMD="$DATA/Library/Caches/vs-diag-cmd"
 shot() { sleep "${2:-1.5}"; xcrun simctl io "$DEV" screenshot "$SHOTS/$1.png" >/dev/null 2>&1 || echo "screenshot $1 failed"; }
 xcrun simctl terminate "$DEV" "$BID"
 sleep 2
-xcrun simctl launch "$DEV" "$BID" -AppleLocale en_IN -AppleLanguages "(en-IN)"
+SIMCTL_CHILD_TZ=Asia/Kolkata xcrun simctl launch "$DEV" "$BID" -AppleLocale en_IN -AppleLanguages "(en-IN)"
 sleep 8
 
 enc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
@@ -154,10 +156,10 @@ diag "open?kind=check&index=0"; shot 19-check-working 2
 diag "progress?kind=check&index=0&on=0"
 diag back
 diag "pending?index=0&look=0"
-diag "tab?name=mirror"; shot 20-mirror-pending
+diag "tab?name=mirror"; diag "scroll?to=top"; shot 20-mirror-pending
 diag "pending?on=0"
 
-diag "tab?name=wardrobe"
+diag "tab?name=wardrobe"; diag "scroll?to=top"
 diag "category?name=upper"; shot 21-wardrobe-upper
 diag "category?name=lower"; shot 22-wardrobe-lower
 diag "category?name=footwear"; shot 23-wardrobe-footwear
@@ -168,7 +170,7 @@ diag "scroll?to=wear"; shot 26-item-wear
 diag back
 diag "item?index=0"
 
-diag "tab?name=ask"; shot 30-ask-composer
+diag "tab?name=ask"; diag "scroll?to=top"; shot 30-ask-composer
 diag "scroll?to=list"; shot 31-ask-list
 diag "open?kind=ask&index=0"; shot 32-ask-top 2.5
 diag "scroll?to=venue"; shot 33-ask-venue
@@ -188,7 +190,7 @@ diag back
 diag "ask?index=0"
 diag "check?index=0"
 
-diag "tab?name=me"; shot 45-me
+diag "tab?name=me"; diag "scroll?to=top"; shot 45-me
 diag "scroll?to=looks"; shot 46-me-looks
 diag "scroll?to=theme"; shot 47-me-theme
 diag "scroll?to=claude"; shot 48-me-claude

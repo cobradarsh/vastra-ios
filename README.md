@@ -15,7 +15,7 @@ SwiftUI, iOS 16.0 and up, no Xcode project (built by `build.sh`). Two builds:
 | `Vastra-stock.ipa` | iPhone 18 Pro Max, iOS 27 (no jailbreak) | built with the iOS 27 SDK, no entitlements: sign it with your certificate (RustSign, Sideloadly) |
 
 Both come from GitHub Actions: **Build IPA (TrollStore)** and **Build IPA for a stock iPhone** (which also photographs
-every screen on the newest Pro Max simulator). **Simulator check (iOS 16)** photographs every screen on iOS 16.
+every screen on the newest Pro Max simulator). **Simulator check (oldest iOS)** photographs every screen on the oldest simulator GitHub has (iOS 18.5); iOS 16 itself is checked on the phone.
 
 ## The three parts
 

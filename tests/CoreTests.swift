@@ -157,6 +157,23 @@ func testCatalog() {
     check(segs.map { $0.text }.joined() == "Wear U1 with L1 and [Z9].", "plain text around them")
     check(Catalog.refs(in: "[U1], [U1] and [F1]") == ["U1", "F1"], "each reference once")
 
+    // References shown by name, without saying the piece twice.
+    let names = ["U2": "Navy linen shirt", "L1": "stone chinos", "A1": "steel watch, brown strap", "F1": "tan suede loafers",
+                 "U3": "shirt with pocket", "U1": "white t-shirt"]
+    func shown(_ s: String) -> String { Catalog.named(s, name: { names[$0] }).map { $0.text }.joined() }
+    let cases: [(String, String)] = [
+        ("Navy suits you, and the [L1] chinos keep it relaxed.", "Navy suits you, and the stone chinos keep it relaxed."),
+        ("The [U2] shirt sits right.", "The navy linen shirt sits right."),
+        ("Navy linen shirt [U2], stone chinos [L1], tan suede loafers [F1]", "Navy linen shirt, stone chinos, tan suede loafers"),
+        ("Two rolls show the [A1] watch.", "Two rolls show the steel watch, brown strap."),
+        ("Wear [U3] with the belt.", "Wear shirt with pocket with the belt."),
+        ("[U1] t-shirt under it. [F1] loafer here", "White t-shirt under it. Tan suede loafers here"),
+        ("your navy shirt [U2] and [L1]", "your navy linen shirt and stone chinos"),
+        ("Wear [U9].", "Wear U9."),
+    ]
+    for (raw, want) in cases { check(shown(raw) == want, "shown: \(shown(raw)) | want: \(want)") }
+    check(Catalog.named("[L1] and [U9]", name: { names[$0] }).map { $0.code } == ["L1", nil, "U9"], "codes kept on the named runs")
+
     // Saturday 19 December 2026, 3 PM in Bengaluru.
     let now = at(2026, 12, 19, 15)
     let cal = istCalendar()

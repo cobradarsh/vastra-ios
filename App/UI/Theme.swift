@@ -459,6 +459,7 @@ struct StoredImage: View {
     var fill = false
 
     @State private var image: UIImage?
+    @State private var version = 0
 
     var body: some View {
         ZStack {
@@ -470,8 +471,12 @@ struct StoredImage: View {
                 Rectangle().fill(t.text.opacity(0.05))
             }
         }
-        .task(id: path) {
+        .task(id: "\(path)#\(version)") {
             image = await store.images.image(path, maxEdge: maxEdge)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .vsImageChanged)) { note in
+            // Saved (or replaced) after this view appeared: load it again.
+            if (note.object as? String) == path { version += 1 }
         }
     }
 }
