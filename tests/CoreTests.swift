@@ -288,6 +288,20 @@ func testBing() {
     check(hits.first?.title == "Rock & Roll's bar" && hits.first?.width == 1200 && hits.first?.height == 800, "title and size")
     check(hits.last?.image == "" && hits.last?.title == "Only a thumb", "a hit with only a thumbnail")
     check(BingImages.parse("<html>nothing</html>").isEmpty, "a page without results")
+
+    // Only results that name the venue are its pictures.
+    check(BingImages.nameWords("The Bier Library") == ["bier", "library"], "name words: \(BingImages.nameWords("The Bier Library"))")
+    check(BingImages.nameWords("Café Noir & Bar") == ["noir"], "generic words left out: \(BingImages.nameWords("Café Noir & Bar"))")
+    check(BingImages.nameWords("The Pub") == ["pub"], "a name of generic words keeps them")
+    func hit(_ title: String, _ page: String) -> ImageHit { ImageHit(image: "https://img.example.com/\(title.count).jpg", thumb: "", page: page, title: title) }
+    let mixed = [hit("Bier Library, Koramangala | Zomato", "https://www.zomato.com/bangalore/bier-library-koramangala"),
+                 hit("Inside the taproom", "https://www.instagram.com/p/bierlibrary"),
+                 hit("Giant panda behaviour", "https://example.net/pandas"),
+                 hit("Library interior design ideas", "https://example.com/libraries"),
+                 hit("Café Noir menu", "https://cafe-noir.example.com")]
+    check(BingImages.naming(mixed, venue: "Bier Library").map { $0.title } == ["Bier Library, Koramangala | Zomato", "Inside the taproom"], "named: \(BingImages.naming(mixed, venue: "Bier Library").map { $0.title })")
+    check(BingImages.naming(mixed, venue: "Cafe Noir").map { $0.title } == ["Café Noir menu"], "accents folded")
+    check(BingImages.naming(mixed, venue: "").isEmpty, "no name: nothing can be trusted")
     let url = BingImages.searchURL("Bier Library Koramangala interior")?.absoluteString ?? ""
     check(url.hasPrefix("https://www.bing.com/images/search?q=Bier%20Library%20Koramangala%20interior") && url.contains("form=HDRSC2"), "search address: \(url)")
     check(BingImages.entities("a &lt;b&gt; &#x27;c&#39; &amp;amp; &unknown;") == "a <b> 'c' &amp; &unknown;", "entities: \(BingImages.entities("a &lt;b&gt; &#x27;c&#39; &amp;amp; &unknown;"))")
@@ -770,9 +784,11 @@ func testHTTP(_ base: String) async {
     var f = VenuePhotoFinder()
     f.base = base
     let hits = await f.search("The Copper Hop Indiranagar interior")
-    check(hits.count == 4 && hits.first?.title.hasPrefix("Inside & out The Copper Hop") == true, "hits: \(hits.map { $0.title })")
+    check(hits.count == 5 && hits.first?.title.hasPrefix("Inside & out The Copper Hop") == true, "hits: \(hits.map { $0.title })")
     let got = await f.fetch(hits, limit: 6, maxEdge: 512)
-    check(got.map { $0.hit.page } == ["https://example.com/venue/1", "https://example.org/review", "https://example.com/venue/2"], "pictures kept in order: \(got.map { $0.hit.page })")
+    check(got.map { $0.hit.page } == ["https://example.com/the-copper-hop/1", "https://example.org/copper-hop-review", "https://example.com/the-copper-hop/2"], "pictures kept in order: \(got.map { $0.hit.page })")
+    let venue = await f.venueHits("The Copper Hop Indiranagar interior", name: "The Copper Hop")
+    check(venue.found == 5 && venue.named.count == 4 && !venue.named.contains(where: { $0.title.contains("panda") }), "venue hits: \(venue.found) \(venue.named.map { $0.title })")
     let sizes = got.compactMap { ImageOps.size($0.jpeg) }
     check(sizes.count == 3 && sizes[0].w == 512 && sizes[1].w == 300, "picture sizes: \(sizes)")
     check(await f.fetch(hits, limit: 1).count == 1, "limit")

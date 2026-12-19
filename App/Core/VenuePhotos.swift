@@ -72,6 +72,36 @@ enum BingImages {
         return nil
     }
 
+    /// Words of a venue's name that pictures of it carry in their title or address ("bier", "library"). Words any
+    /// place could have ("the", "bar", "cafe") are left out, unless the name has nothing else.
+    static func nameWords(_ name: String) -> [String] {
+        let generic: Set<String> = ["the", "and", "bar", "pub", "cafe", "restaurant", "kitchen", "brewery", "brewpub",
+                                    "bistro", "lounge", "club", "hotel", "house", "company", "grill", "diner", "eatery",
+                                    "taproom", "microbrewery", "rooftop", "terrace", "garden", "dining", "room", "co"]
+        let all = fold(name).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 2 }
+        var out: [String] = []
+        for w in all where w.count >= 3 && !generic.contains(w) && !out.contains(w) { out.append(w) }
+        if out.isEmpty { for w in all where w != "the" && !out.contains(w) { out.append(w) } }
+        return out
+    }
+
+    /// The hits that name the venue in their title, page address or picture address: all its telling words when it
+    /// has one or two, any two when it has more. The search engine sometimes answers with pictures of something
+    /// else entirely; those must not reach the stylist as the venue.
+    static func naming(_ hits: [ImageHit], venue name: String) -> [ImageHit] {
+        let words = nameWords(name)
+        guard !words.isEmpty else { return [] }
+        let need = min(words.count, 2)
+        return hits.filter { h in
+            let hay = fold(h.title + " " + h.page + " " + h.image)
+            return words.filter { hay.contains($0) }.count >= need
+        }
+    }
+
+    private static func fold(_ s: String) -> String {
+        s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).lowercased()
+    }
+
     static func query(_ name: String, in url: String) -> String? {
         URLComponents(string: url)?.queryItems?.first(where: { $0.name == name })?.value
     }
@@ -128,6 +158,23 @@ struct VenuePhotoFinder {
               (got.1 as? HTTPURLResponse)?.statusCode == 200,
               let html = String(data: got.0, encoding: .utf8) else { return [] }
         return BingImages.parse(html)
+    }
+
+    /// Pictures of a venue: the search results that name the place (see `BingImages.naming`). A thin page (the
+    /// search engine sometimes sends one result, or results for something else) is asked for once more.
+    func venueHits(_ query: String, name: String) async -> (found: Int, named: [ImageHit]) {
+        var found = 0
+        var named: [ImageHit] = []
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+            let hits = await search(query)
+            found = max(found, hits.count)
+            for h in BingImages.naming(hits, venue: name) where !named.contains(where: { $0.image == h.image && $0.thumb == h.thumb }) {
+                named.append(h)
+            }
+            if named.count >= 4 { break }
+        }
+        return (found, named)
     }
 
     /// Downloads usable pictures from the first results, keeping the search order: each one upright, its long edge

@@ -217,8 +217,8 @@ extension Store {
                 progress[id]?.stage = .photos
                 if let a = ask(id), let v = a.venue, v.found, !v.imageQuery.trimmed.isEmpty {
                     let finder = photoFinder
-                    let hits = await finder.search(v.imageQuery)
-                    let got = await finder.fetch(hits, limit: 6)
+                    let found = await finder.venueHits(v.imageQuery, name: v.name.trimmed.isEmpty ? v.imageQuery : v.name)
+                    let got = await finder.fetch(found.named, limit: 6)
                     var photos: [VenuePhoto] = []
                     for (n, g) in got.enumerated() {
                         let file = "\(a.folder)/v\(n + 1).jpg"
@@ -226,7 +226,7 @@ extension Store {
                         photos.append(VenuePhoto(label: "", file: file, page: g.hit.page, title: g.hit.title))
                     }
                     updateAsk(id) { $0.photos = photos + $0.photos.filter { $0.mine } }
-                    Diag.log("ask photos hits=\(hits.count) kept=\(photos.count)")
+                    Diag.log("ask photos hits=\(found.found) named=\(found.named.count) kept=\(photos.count)")
                 }
                 updateAsk(id) { $0.stage = .weather }
             }

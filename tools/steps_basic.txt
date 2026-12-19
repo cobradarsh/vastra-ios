@@ -1,0 +1,57 @@
+# Vastra on the phone: counts and the keychain, each screen with the invented demo data (nothing saved is touched),
+# then what only a real iPhone 16.5 can show: a piece prepared without iOS 17's cut-outs, a mirror photo's face
+# crop, and the two free lookups on the real web (the weather for a city; venue pictures for a public venue).
+diag state
+diag secretcheck
+diag keystate
+diag demo?tab=mirror
+snap p01-mirror
+diag open?kind=check&index=0
+snap p02-check 3
+diag scroll?to=tweaks
+snap p03-check-tweaks
+diag back
+diag tab?name=wardrobe
+diag scroll?to=top
+snap p04-wardrobe
+diag open?kind=item&index=0
+snap p05-item 3
+diag back
+diag tab?name=ask
+diag scroll?to=top
+snap p06-ask
+diag open?kind=ask&index=0
+snap p07-ask 3
+diag scroll?to=look1
+snap p08-look
+diag back
+diag tab?name=me
+diag scroll?to=top
+snap p09-me
+diag theme?id=harbor
+diag tab?name=mirror
+diag scroll?to=top
+snap p10-harbor
+diag theme?id=dusk
+# iOS 16: a new piece is cropped, not cut out (no Claude request: demo data without a key stays offline)
+diag addsample?category=upper&n=1
+sleep 5
+diag item?index=6
+diag tab?name=wardrobe
+diag category?name=upper
+diag scroll?to=U7
+snap p11-new-piece
+# A mirror photo: upright, face found, then "no key" (nothing is sent)
+diag runcheck?occasion=Dinner
+sleep 6
+diag check?index=0
+snap p12-check-no-key
+diag back
+# The real web: Open-Meteo gets the city's name; Bing gets the venue's name; the pictures come from their sites
+diag weather?city=Bengaluru&hours=3
+sleep 6
+diag photos?q=Bier%20Library%20Koramangala%20interior&name=Bier%20Library&limit=4
+sleep 20
+diag estimate
+diag state
+log 40

@@ -252,13 +252,14 @@ enum Diag {
                 log("weather \(city): \(w.map { "\($0.place) \($0.short) light=\($0.light) zone=\($0.zone)" } ?? "none")")
             }
         case "photos":
-            // The venue picture search on its own (the query named here).
+            // The venue picture search on its own (the query and venue named here, nothing of the owner's).
             let query = a["q"] ?? "The Copper Hop Indiranagar interior"
+            let name = a["name"] ?? "The Copper Hop"
             Task {
                 let f = store.photoFinder
-                let hits = await f.search(query)
-                let got = await f.fetch(hits, limit: Int(a["limit"] ?? "4") ?? 4)
-                log("photos hits=\(hits.count) fetched=\(got.count) sizes=\(got.map { ImageOps.size($0.jpeg).map { "\($0.w)x\($0.h)" } ?? "?" }) hosts=\(got.compactMap { URL(string: $0.hit.page)?.host })")
+                let found = await f.venueHits(query, name: name)
+                let got = await f.fetch(found.named, limit: Int(a["limit"] ?? "4") ?? 4)
+                log("photos hits=\(found.found) named=\(found.named.count) fetched=\(got.count) sizes=\(got.map { ImageOps.size($0.jpeg).map { "\($0.w)x\($0.h)" } ?? "?" }) hosts=\(got.compactMap { URL(string: $0.hit.page)?.host }) titles=\(found.named.prefix(4).map { String($0.title.prefix(40)) })")
             }
         case "estimate":
             let n = store.data.items.count

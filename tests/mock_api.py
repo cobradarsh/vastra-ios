@@ -221,12 +221,15 @@ class Handler(BaseHTTPRequestHandler):
             m = m.replace("&", "&amp;").replace('"', "&quot;")
             href = "/images/search?view=detailV2&amp;q=x&amp;expw=%d&amp;exph=%d" % (w, h)
             return '<div class="imgpt"><a class="iusc" style="height:180px" m="%s" mad="{}" href="%s">x</a></div>' % (m, href)
+        # Four results that name the venue (one only in its page address), a repeat, and one about something else
+        # entirely (the real search engine sends such pages to clients it does not trust).
         rows = [
-            item(host + "/img/big1.jpg", host + "/img/small.jpg", "https://example.com/venue/1", "Inside &amp; out " + query, 640, 480),
-            item(host + "/img/missing.jpg", host + "/img/small.jpg", "https://example.org/review", "A review", 1200, 800),
-            item(host + "/img/big1.jpg", host + "/img/small.jpg", "https://example.com/venue/1", "Same again", 640, 480),
-            item(host + "/img/tiny.jpg", host + "/img/tiny.jpg", "https://example.net/tiny", "Too small", 120, 90),
-            item(host + "/img/big2.jpg", "", "https://example.com/venue/2", "The terrace", 640, 480),
+            item(host + "/img/big1.jpg", host + "/img/small.jpg", "https://example.com/the-copper-hop/1", "Inside &amp; out " + query, 640, 480),
+            item(host + "/img/missing.jpg", host + "/img/small.jpg", "https://example.org/copper-hop-review", "The Copper Hop, reviewed", 1200, 800),
+            item(host + "/img/big1.jpg", host + "/img/small.jpg", "https://example.com/the-copper-hop/1", "Same again", 640, 480),
+            item(host + "/img/tiny.jpg", host + "/img/tiny.jpg", "https://example.net/tiny", "Copper Hop, too small", 120, 90),
+            item(host + "/img/big2.jpg", "", "https://example.com/the-copper-hop/2", "The terrace", 640, 480),
+            item(host + "/img/missing.jpg", "", "https://example.net/pandas", "Giant panda behaviour", 800, 600),
         ]
         return "<html><body><div id=\"mmComponent\">" + "".join(rows) + "</div></body></html>"
 

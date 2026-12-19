@@ -221,7 +221,7 @@ diag checkkey
 waitlog "checkkey: " 30
 diag "weather?city=Bengaluru&hours=3"
 waitlog "weather Bengaluru: " 30
-diag "photos?q=$(enc "The Copper Hop Indiranagar interior")&limit=4"
+diag "photos?q=$(enc "The Copper Hop Indiranagar interior")&name=$(enc "The Copper Hop")&limit=4"
 waitlog "photos hits=" 60
 
 # New pieces are catalogued by themselves once they are prepared.
@@ -280,10 +280,10 @@ need "demo on items=15 checks=2 asks=2" "the demo data did not load"
 need "secretcheck .*stored=true readback=true .*cleared=true key=none" "a key could not be stored and read back"
 need "checkkey: Anthropic accepted the key" "the key check"
 need "weather Bengaluru: Bengaluru 21° .*zone=Asia/Kolkata" "the weather lookup"
-need "photos hits=4 fetched=3" "the venue picture search"
+need "photos hits=5 named=4 fetched=3" "the venue picture search"
 need "tagging asked=2 got=2" "cataloguing new pieces"
 need "ask research found=true" "venue research"
-need "ask photos hits=4 kept=3" "venue pictures"
+need "ask photos hits=5 named=4 kept=3" "venue pictures (only those naming the venue)"
 need "ask weather city=set got=true" "the weather for an occasion"
 need "ask done looks=1 photosUsed=1" "no looks through the request path"
 need "ask followup looks=1" "the occasion follow-up"
