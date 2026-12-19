@@ -1,0 +1,307 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+/// Test hooks, off unless Library/Caches/vs-diag exists in the app's container when the app starts.
+/// vastra://_diag/<command>?<args> (or lines in Library/Caches/vs-diag-cmd); results in Library/Caches/vs-diag.log.
+/// `demo` shows invented sample data without touching what is saved; nothing here logs the owner's own
+/// pictures, notes or key (counts and kinds only).
+enum Diag {
+    static var enabled = false
+    private static let logURL = Paths.caches.appendingPathComponent("vs-diag.log")
+    private static let cmdURL = Paths.caches.appendingPathComponent("vs-diag-cmd")
+    private static let q = DispatchQueue(label: "vs.diag")
+    private static var timer: Timer?
+
+    static func setup() {
+        enabled = FileManager.default.fileExists(atPath: Paths.caches.appendingPathComponent("vs-diag").path)
+        guard enabled else { return }
+        log("launch \(Bundle.main.version) (\(Bundle.main.build)) ios=\(UIDevice.current.systemVersion) home=\(NSHomeDirectory())")
+        // Command file: the app takes the file (deletes it) and runs each line, so the sender can see it was read.
+        DispatchQueue.main.async {
+            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+                guard let s = try? String(contentsOf: cmdURL, encoding: .utf8) else { return }
+                try? FileManager.default.removeItem(at: cmdURL)
+                for line in s.split(separator: "\n").map({ String($0).trimmed }) where !line.isEmpty {
+                    if let u = URL(string: "vastra://_diag/" + line) { Task { @MainActor in handle(u) } }
+                }
+            }
+        }
+    }
+
+    static func log(_ s: String) {
+        guard enabled else { return }
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
+        q.async {
+            if let h = try? FileHandle(forWritingTo: logURL) {
+                h.seekToEndOfFile()
+                h.write(line.data(using: .utf8)!)
+                try? h.close()
+            } else {
+                try? line.data(using: .utf8)!.write(to: logURL)
+            }
+        }
+    }
+
+    @MainActor
+    static func handle(_ url: URL) {
+        guard enabled else { return }
+        let c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let cmd = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var a: [String: String] = [:]
+        for i in c?.queryItems ?? [] { a[i.name] = i.value ?? "" }
+        let store = Store.shared
+        let router = Router.shared
+        switch cmd {
+        case "state":
+            // Counts only: the owner's own notes and pictures stay out of the log.
+            let d = store.data
+            let byCat = Category.allCases.map { cat in "\(cat.prefix)\(d.items.filter { $0.category == cat }.count)" }.joined(separator: ",")
+            log("state demo=\(store.demo) items=\(d.items.count) [\(byCat)] tagged=\(d.items.filter { $0.tagged }.count) cutouts=\(d.items.filter { $0.hasCutout }.count) checks=\(d.checks.count) done=\(d.checks.filter { $0.report != nil }.count) asks=\(d.asks.count) done=\(d.asks.filter { $0.result != nil }.count) looks=\(d.asks.map { $0.allLooks.count }) key=\(store.hasKey) model=\(store.model) theme=\(store.themeID) tab=\(router.tab.rawValue) paths=\(router.mirrorPath.count)/\(router.wardrobePath.count)/\(router.askPath.count) busy=\(store.progress.count) tagging=\(store.tagging.count) preparing=\(store.preparing.count) errors=\(store.errors.count) profile=\(d.profile.hasLooks) spend=\(String(format: "%.4f", store.spentThisMonth))")
+        case "item":
+            // One piece by position, without the owner's own note.
+            let list = Catalog.sorted(store.data.items)
+            let i = Int(a["index"] ?? "0") ?? 0
+            guard list.indices.contains(i) else { log("item: none at \(i)"); return }
+            let it = list[i]
+            log("item \(it.code) tagged=\(it.tagged) cut=\(it.hasCutout) kind=\(it.kind) colors=\(it.colors.map { "\($0.name) \($0.hex)" }) pattern=\(it.pattern) fabric=\(it.fabric) fit=\(it.fit) formality=\(it.formality) warmth=\(it.warmth) files=\(store.images.exists(Store.photoFile(it.id)))/\(store.images.exists(Store.cutFile(it.id)))/\(store.images.exists(Store.cardFile(it.id)))")
+        case "ask":
+            let list = store.sortedAsks
+            let i = Int(a["index"] ?? "0") ?? 0
+            guard list.indices.contains(i) else { log("ask: none at \(i)"); return }
+            let s = list[i]
+            let r = s.result
+            log("ask \(i) status=\(s.status.rawValue) stage=\(s.stage.rawValue) error=\(s.error) venue=\(s.venue?.found ?? false) name=\(store.demo ? s.venue?.title ?? "-" : "(not logged)") open=\(s.venue?.openAtTime ?? "-") photos=\(s.photos.count) labels=\(s.photos.map { $0.label }) weather=\(s.weather?.short ?? "-") light=\(s.weather?.light ?? "-") looks=\(r?.looks.count ?? 0) codes=\(r?.looks.map { $0.codes.joined(separator: "+") } ?? []) used=\(r?.photosUsed ?? []) palette=\(r?.palette.count ?? 0) avoid=\(r?.avoid.count ?? 0) buy=\(r?.buy.count ?? 0) thread=\(s.thread.count) searches=\(s.searches.count) cost=\(String(format: "%.4f", s.usage.cost)) calls=\(s.usage.calls) in=\(s.usage.input) cacheRead=\(s.usage.cacheRead) out=\(s.usage.output) model=\(s.model)")
+            // The stylist's words about a real occasion stay out of the log; demo answers are made up.
+            if let r = r, store.demo { log("ask read: \(String(r.read.prefix(160)))") }
+        case "check":
+            let list = store.sortedChecks
+            let i = Int(a["index"] ?? "0") ?? 0
+            guard list.indices.contains(i) else { log("check: none at \(i)"); return }
+            let k = list[i]
+            let r = k.report
+            log("check \(i) status=\(k.status.rawValue) error=\(k.error) face=\(k.hasFace) photo=\(store.images.exists(k.photoFile)) score=\(r?.score ?? -1) tweaks=\(r?.tweaks.count ?? 0) swaps=\(r?.swaps.map { $0.code } ?? []) working=\(r?.working.count ?? 0) best=\(r?.bestColors.count ?? 0) weather=\(k.weather?.short ?? "-") thread=\(k.thread.count) cost=\(String(format: "%.4f", k.usage.cost)) in=\(k.usage.input) cacheRead=\(k.usage.cacheRead) out=\(k.usage.output) model=\(k.model)")
+            if let r = r, store.demo { log("check headline: \(r.headline)") }
+        case "keystate":
+            let key = store.testKey ?? Secrets.get(Keychain.claudeKey) ?? ""
+            log("key test=\(store.testKey != nil) kind=\(key.isEmpty ? "none" : ClaudeKey.kind(key)) length=\(key.count) header=\(Pref.d.bool(forKey: Pref.keyHeader))")
+        case "secretcheck":
+            // Both places a key can be kept, tried with a made-up value under another name (the real key is not touched).
+            let account = "diag-check"
+            Keychain.set("probe-1", for: account)
+            let keychain = Keychain.get(account) == "probe-1"
+            Keychain.set(nil, for: account)
+            let stored = Secrets.set("probe-2", for: account)
+            let back = Secrets.get(account) == "probe-2"
+            let place = Secrets.place(account)
+            Secrets.set(nil, for: account)
+            log("secretcheck keychain=\(keychain) stored=\(stored) readback=\(back) place=\(place) cleared=\(Secrets.place(account) == "none") key=\(Secrets.place(Keychain.claudeKey))")
+        case "checkkey":
+            Task { log("checkkey: " + (await store.checkKey())) }
+        case "demo":
+            let started = Date()
+            let d = Demo.data()
+            store.showDemo(d)
+            router.mirrorPath = []
+            router.wardrobePath = []
+            router.askPath = []
+            router.mePath = []
+            router.pendingLook = nil
+            router.tab = MainTab(rawValue: a["tab"] ?? "mirror") ?? .mirror
+            log("demo on items=\(d.items.count) checks=\(d.checks.count) asks=\(d.asks.count) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        case "tab":
+            router.tab = MainTab(rawValue: a["name"] ?? "mirror") ?? .mirror
+            log("tab \(router.tab.rawValue)")
+        case "category":
+            router.category = Category(rawValue: a["name"] ?? "upper") ?? .upper
+            log("category \(router.category.rawValue)")
+        case "open":
+            // Opens a check, an occasion or a piece by its position in its list (never by name).
+            let i = Int(a["index"] ?? "0") ?? 0
+            switch a["kind"] ?? "ask" {
+            case "check":
+                let list = store.sortedChecks
+                guard list.indices.contains(i) else { log("open: no check at \(i)"); return }
+                router.show(.check(list[i].id))
+            case "item":
+                let list = Catalog.sorted(store.data.items)
+                guard list.indices.contains(i) else { log("open: no item at \(i)"); return }
+                router.show(.item(list[i].id))
+            default:
+                let list = store.sortedAsks
+                guard list.indices.contains(i) else { log("open: no ask at \(i)"); return }
+                router.show(.ask(list[i].id))
+            }
+            log("open \(a["kind"] ?? "ask") \(i)")
+        case "back":
+            router.mirrorPath = []
+            router.wardrobePath = []
+            router.askPath = []
+            router.mePath = []
+            log("back")
+        case "scroll":
+            let to = a["to"] ?? "top"
+            router.scroll(to: to)
+            log("scroll \(to)")
+        case "sheet":
+            router.showAdd = a["show"] != "0"
+            log("sheet \(router.showAdd)")
+        case "theme":
+            let id = a["id"] ?? Palette.defaultID
+            if Palette.all.contains(where: { $0.id == id }) { store.themeID = id }
+            log("theme \(store.themeID)")
+        case "pending":
+            // "Check me in this" for a look of the occasion at a position (the mirror screen shows it).
+            let list = store.sortedAsks
+            let i = Int(a["index"] ?? "0") ?? 0
+            let n = Int(a["look"] ?? "0") ?? 0
+            if a["on"] == "0" { router.pendingLook = nil; log("pending off"); return }
+            guard list.indices.contains(i), list[i].allLooks.indices.contains(n) else { log("pending: no look"); return }
+            router.checkLook(list[i].allLooks[n], from: list[i])
+            log("pending \(i)/\(n)")
+        case "progress":
+            // Shows the working state of an occasion or a check (demo data only), for pictures of the screens.
+            guard store.demo else { log("progress: demo data is needed"); return }
+            let i = Int(a["index"] ?? "0") ?? 0
+            let on = a["on"] != "0"
+            if a["kind"] == "check" {
+                let list = store.sortedChecks
+                guard list.indices.contains(i) else { return }
+                let id = list[i].id
+                if on {
+                    store.updateCheck(id) { $0.status = .running; $0.report = nil }
+                    store.progress[id] = Progress(started: Date().addingTimeInterval(-14), stage: .styling,
+                                                  notes: Demo.thinking, searches: [], written: 0)
+                } else { store.progress[id] = nil }
+            } else {
+                let list = store.sortedAsks
+                guard list.indices.contains(i) else { return }
+                let id = list[i].id
+                let stage = AskStage(rawValue: a["stage"] ?? "photos") ?? .photos
+                if on {
+                    store.updateAsk(id) { $0.status = .running; $0.stage = stage; $0.result = nil }
+                    store.progress[id] = Progress(started: Date().addingTimeInterval(-23), stage: stage,
+                                                  notes: stage == .styling ? Demo.thinking : "",
+                                                  searches: ["The Copper Hop Indiranagar", "The Copper Hop Indiranagar ambience dress code"], written: 0)
+                } else { store.progress[id] = nil }
+            }
+            log("progress \(a["kind"] ?? "ask") \(i) \(on)")
+        case "addsample":
+            // Adds drawn sample pieces through the same path as photos (demo data only).
+            guard store.demo else { log("addsample: demo data is needed"); return }
+            let cat = Category(rawValue: a["category"] ?? "upper") ?? .upper
+            let n = max(1, min(6, Int(a["n"] ?? "1") ?? 1))
+            let photos = (0..<n).compactMap { k in Demo.samplePhoto(cat, k) }
+            let cut = a["cut"] == "1"
+            if cut {
+                store.addItems([], cutouts: (0..<n).compactMap { k in Demo.sampleCut(cat, k) }, category: cat)
+            } else {
+                store.addItems(photos, category: cat)
+            }
+            log("addsample \(cat.rawValue) \(n) cut=\(cut)")
+        case "tag":
+            // Catalogues untagged pieces now (demo: only with a stand-in key or `live`).
+            if a["all"] == "1" { for it in store.data.items { store.updateItem(it.id) { $0.tagged = false } } }
+            store.tagFailed = []
+            store.tagPending(force: true)
+            log("tag started untagged=\(store.data.items.filter { !$0.tagged }.count)")
+        case "runask":
+            guard store.demo else { log("runask: demo data is needed"); return }
+            let text = a["text"] ?? "A date at The Copper Hop, Indiranagar"
+            let when = Catalog.guessWhen(text) ?? Date().addingTimeInterval(86_400)
+            let id = store.startAsk(occasion: text, activity: a["activity"] ?? "Dinner", when: when, own: [])
+            router.show(.ask(id))
+            log("runask started when=\(Clock.long(when))")
+        case "runcheck":
+            guard store.demo else { log("runcheck: demo data is needed"); return }
+            guard let photo = Demo.mirrorPhoto(Demo.outfitA) else { log("runcheck: no photo"); return }
+            let id = store.startCheck(photo: photo, occasion: a["occasion"] ?? "Dinner with friends")
+            router.show(.check(id))
+            log("runcheck started")
+        case "followup":
+            guard store.demo else { log("followup: demo data is needed"); return }
+            let i = Int(a["index"] ?? "0") ?? 0
+            let text = a["text"] ?? "Something a little more casual?"
+            if a["kind"] == "check" {
+                let list = store.sortedChecks
+                guard list.indices.contains(i) else { return }
+                store.checkFollowUp(list[i].id, text)
+            } else {
+                let list = store.sortedAsks
+                guard list.indices.contains(i) else { return }
+                store.askFollowUp(list[i].id, text)
+            }
+            log("followup \(a["kind"] ?? "ask") \(i)")
+        case "weather":
+            // The forecast lookup on its own (the city named here, nothing of the owner's).
+            let city = a["city"] ?? "Bengaluru"
+            let when = Date().addingTimeInterval(Double(Int(a["hours"] ?? "3") ?? 3) * 3600)
+            Task {
+                let w = await store.weather.note(city: city, at: when)
+                log("weather \(city): \(w.map { "\($0.place) \($0.short) light=\($0.light) zone=\($0.zone)" } ?? "none")")
+            }
+        case "photos":
+            // The venue picture search on its own (the query named here).
+            let query = a["q"] ?? "The Copper Hop Indiranagar interior"
+            Task {
+                let f = store.photoFinder
+                let hits = await f.search(query)
+                let got = await f.fetch(hits, limit: Int(a["limit"] ?? "4") ?? 4)
+                log("photos hits=\(hits.count) fetched=\(got.count) sizes=\(got.map { ImageOps.size($0.jpeg).map { "\($0.w)x\($0.h)" } ?? "?" }) hosts=\(got.compactMap { URL(string: $0.hit.page)?.host })")
+            }
+        case "estimate":
+            let n = store.data.items.count
+            log("estimate items=\(n) ask=\(Estimate.dollars(Estimate.ask(items: n, model: store.model))) mirror=\(Estimate.dollars(Estimate.mirror(items: n, model: store.model))) tag=\(Estimate.dollars(Estimate.tagging(items: 1, model: store.model)))")
+        case "live":
+            // Demo requests may use the saved key (real cost) only after this has been switched on.
+            store.demoLive = a["on"] == "1"
+            log("live \(store.demoLive)")
+        case "setkey":
+            store.setTestKey(a["value"] ?? "")
+            log("setkey test=\(store.testKey != nil)")
+        case "base":
+            store.apiBase = (a["url"] ?? "").isEmpty ? nil : a["url"]
+            log("base \(store.apiBase ?? "default")")
+        case "searchbase":
+            store.searchBase = (a["url"] ?? "").isEmpty ? nil : a["url"]
+            log("searchbase \(store.searchBase ?? "default")")
+        case "weatherbase":
+            store.weatherBase = (a["url"] ?? "").isEmpty ? nil : a["url"]
+            log("weatherbase \(store.weatherBase ?? "default")")
+        case "model":
+            if let m = a["id"], ClaudeModel.all.contains(where: { $0.id == m }) { Pref.d.set(m, forKey: Pref.model) }
+            log("model \(store.model)")
+        case "toast":
+            store.say(a["text"] ?? "Saved")
+            log("toast")
+        case "dismiss":
+            router.showAdd = false
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+                .first { $0.isKeyWindow }?.rootViewController?.dismiss(animated: false)
+            log("dismiss")
+        case "snapshot":
+            snapshot(a["name"] ?? "snap")
+        default:
+            log("unknown command \(cmd)")
+        }
+    }
+
+    /// A picture of the app's windows, for checking the layout on the real screen.
+    @MainActor
+    static func snapshot(_ name: String) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap { $0.windows }.filter { !$0.isHidden }.sorted { $0.windowLevel.rawValue < $1.windowLevel.rawValue }
+        guard let key = windows.first(where: { $0.isKeyWindow }) ?? windows.first else { log("snapshot: no window"); return }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = true
+        var drew = false
+        let img = UIGraphicsImageRenderer(bounds: key.bounds, format: format).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(key.bounds)
+            for w in windows { drew = w.drawHierarchy(in: w.frame, afterScreenUpdates: true) || drew }
+        }
+        let u = Paths.caches.appendingPathComponent("vs-snap-\(name).png")
+        try? img.pngData()?.write(to: u)
+        log("snapshot \(u.lastPathComponent) \(Int(key.bounds.width))x\(Int(key.bounds.height)) drew=\(drew)")
+    }
+}

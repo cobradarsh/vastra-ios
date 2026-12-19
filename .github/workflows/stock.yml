@@ -1,0 +1,81 @@
+name: Build IPA for a stock iPhone (iOS 27 SDK)
+
+# The copy for a phone without TrollStore (iPhone 18 Pro Max, iOS 27): built with the iOS 27 SDK, no private
+# entitlements, symbols stripped. It is signed ad hoc only; whoever installs it signs it with their certificate.
+# Then every screen is photographed on the newest Pro Max simulator of this machine.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Build machine (xcode-27 or macos-latest)
+        default: xcode-27
+  push:
+    branches: [main]
+    paths:
+      - App/**
+      - build.sh
+      - tests/**
+      - tools/sim_test.sh
+      - .github/workflows/stock.yml
+
+jobs:
+  stock:
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest released Xcode on this machine, show the toolchain
+        run: |
+          sw_vers || true
+          NEWEST=$(ls -d /Applications/Xcode_[0-9]*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun swiftc --version
+
+      - name: Logic tests
+        run: bash tests/run.sh
+
+      - name: Build
+        run: VASTRA_FLAVOR=stock bash build.sh
+
+      - name: Verify (what a signer will find)
+        run: |
+          APP=build/Payload/Vastra.app
+          xcrun lipo -info "$APP/Vastra"
+          xcrun otool -l "$APP/Vastra" | grep -A5 LC_BUILD_VERSION | head -6
+          plutil -p "$APP/Info.plist" | grep -E 'CFBundleIdentifier|MinimumOSVersion|CFBundleShortVersionString|CFBundleVersion|DTSDKName|DTPlatformVersion|NSCamera' || true
+          echo "-- entitlements (should be none):"
+          codesign -d --entitlements - --xml "$APP/Vastra" 2>/dev/null | plutil -p - 2>/dev/null || echo "(none)"
+          if codesign -d --entitlements - --xml "$APP/Vastra" 2>/dev/null | grep -q -E 'TROLLSTORE|com.apple.private'; then echo "private entitlements are still in"; exit 1; fi
+          if strings "$APP/Vastra" | grep -q "TROLLSTORE"; then echo "TrollStore identifiers are still in the binary"; exit 1; fi
+          [ ! -d "$APP/PlugIns" ] && [ ! -d "$APP/Frameworks" ] && echo "one binary, no extensions, no frameworks: one app ID is enough"
+          codesign --verify --deep --verbose "$APP"
+          ls -la "$APP"
+          du -sh "$APP" "$APP/Vastra"
+          shasum -a 256 build/Vastra-stock.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vastra-stock
+          path: build/Vastra-stock.ipa
+          if-no-files-found: error
+
+      - name: Every screen on the newest Pro Max simulator
+        env:
+          VASTRA_SIM: newest
+        run: bash tools/sim_test.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-stock
+          path: |
+            build-sim/shots
+            build-sim/vs-diag.log
+            build-sim/mock.log
+            build-sim/crashes
+            build-sim/ios.txt
+            build-sim/device.txt
+          if-no-files-found: warn

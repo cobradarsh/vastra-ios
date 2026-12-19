@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- For TrollStore: an app ID and a keychain group of its own (the Claude key is kept in the keychain). The app
+	     stays in the normal sandbox with its own container; it asks for nothing more. -->
+	<key>application-identifier</key>
+	<string>TROLLSTORE.com.cobradarsh.vastra</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>TROLLSTORE</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>TROLLSTORE.com.cobradarsh.vastra</string>
+	</array>
+</dict>
+</plist>
