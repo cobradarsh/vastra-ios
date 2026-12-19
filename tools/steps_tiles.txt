@@ -1,5 +1,6 @@
-# Pictures where iOS 16 sends no "appeared": demo pieces put on screen in the same moment as a switch back to the
-# wardrobe tab, a new piece, and the look sent to the mirror ("Check me in this").
+# Screens where iOS 16 sends no "appeared": demo pieces put on screen in the same moment as a switch back to the
+# wardrobe tab, a new piece, the look sent to the mirror ("Check me in this"), and a piece opened from a look
+# (its name must be in the name field).
 diag demo?tab=wardrobe
 diag scroll?to=top
 snap t01-wardrobe-first 3
@@ -14,5 +15,8 @@ snap t03-new-piece 3
 diag demo?tab=ask
 diag pending?index=0&look=0
 snap t04-check-me-in-this 3
+diag demo?tab=ask
+diag open?kind=item&index=1
+snap t05-piece-from-look 3
 diag state
 log 30

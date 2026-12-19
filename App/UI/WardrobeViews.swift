@@ -237,10 +237,19 @@ struct ItemView: View {
     @EnvironmentObject private var router: Router
     @Environment(\.theme) private var t
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var note = ""
-    @State private var loaded = false
+    @State private var name: String
+    @State private var note: String
+    @State private var loaded: Bool
     @State private var confirmDelete = false
+
+    /// The fields start with the piece's name and note here: on iOS 16 a screen opened together with a switch of
+    /// tabs (a piece tapped in a look) is never told it appeared, so `onAppear` is only the fallback.
+    init(id: UUID, start: WardrobeItem?) {
+        self.id = id
+        _name = State(initialValue: start?.name ?? "")
+        _note = State(initialValue: start?.myNote ?? "")
+        _loaded = State(initialValue: start != nil)
+    }
 
     var body: some View {
         Group {

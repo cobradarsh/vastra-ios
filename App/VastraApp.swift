@@ -185,12 +185,13 @@ struct RootView: View {
 }
 
 struct RouteView: View {
+    @EnvironmentObject private var store: Store
     let route: Route
 
     var body: some View {
         switch route {
         case let .check(id): CheckView(id: id)
-        case let .item(id): ItemView(id: id)
+        case let .item(id): ItemView(id: id, start: store.item(id))
         case let .ask(id): AskDetailView(id: id)
         }
     }
