@@ -12,6 +12,9 @@ enum Diag {
     private static let cmdURL = Paths.caches.appendingPathComponent("vs-diag-cmd")
     private static let q = DispatchQueue(label: "vs.diag")
     private static var timer: Timer?
+    /// Demo checks and occasions as they were before `progress` showed them working (put back by `on=0`).
+    @MainActor private static var savedChecks: [UUID: MirrorCheck] = [:]
+    @MainActor private static var savedAsks: [UUID: AskSession] = [:]
 
     static func setup() {
         enabled = FileManager.default.fileExists(atPath: Paths.caches.appendingPathComponent("vs-diag").path)
@@ -169,21 +172,29 @@ enum Diag {
                 guard list.indices.contains(i) else { return }
                 let id = list[i].id
                 if on {
+                    if savedChecks[id] == nil { savedChecks[id] = list[i] }
                     store.updateCheck(id) { $0.status = .running; $0.report = nil }
                     store.progress[id] = Progress(started: Date().addingTimeInterval(-14), stage: .styling,
                                                   notes: Demo.thinking, searches: [], written: 0)
-                } else { store.progress[id] = nil }
+                } else {
+                    store.progress[id] = nil
+                    if let saved = savedChecks.removeValue(forKey: id) { store.updateCheck(id) { $0 = saved } }
+                }
             } else {
                 let list = store.sortedAsks
                 guard list.indices.contains(i) else { return }
                 let id = list[i].id
                 let stage = AskStage(rawValue: a["stage"] ?? "photos") ?? .photos
                 if on {
+                    if savedAsks[id] == nil { savedAsks[id] = list[i] }
                     store.updateAsk(id) { $0.status = .running; $0.stage = stage; $0.result = nil }
                     store.progress[id] = Progress(started: Date().addingTimeInterval(-23), stage: stage,
                                                   notes: stage == .styling ? Demo.thinking : "",
                                                   searches: ["The Copper Hop Indiranagar", "The Copper Hop Indiranagar ambience dress code"], written: 0)
-                } else { store.progress[id] = nil }
+                } else {
+                    store.progress[id] = nil
+                    if let saved = savedAsks.removeValue(forKey: id) { store.updateAsk(id) { $0 = saved } }
+                }
             }
             log("progress \(a["kind"] ?? "ask") \(i) \(on)")
         case "addsample":

@@ -133,26 +133,34 @@ enum Answers {
     }
 
     /// Fills the profile's empty fields from a mirror check's read (fields the owner set are kept).
-    static func learn(_ p: StyleProfile, from r: MirrorReport, date: Date, overwrite: Bool) -> StyleProfile {
-        var p = p
-        func set(_ field: WritableKeyPath<StyleProfile, String>, _ value: String) {
-            let v = value.trimmed
-            guard !v.isEmpty, overwrite || p[keyPath: field].trimmed.isEmpty else { return }
-            p[keyPath: field] = v
-        }
-        set(\.skinTone, r.me.skinTone)
-        set(\.undertone, r.me.undertone)
-        set(\.skinHex, r.me.skinHex)
-        set(\.contrast, r.me.contrast)
-        set(\.bodyType, r.me.bodyType)
-        set(\.build, r.me.build)
-        set(\.faceShape, r.me.faceShape)
-        set(\.facialFullness, r.me.facialFullness)
-        set(\.hair, r.me.hair)
-        if overwrite || p.bestColors.isEmpty, !r.bestColors.isEmpty { p.bestColors = r.bestColors }
-        if overwrite || p.avoidColors.isEmpty, !r.avoidColors.isEmpty { p.avoidColors = r.avoidColors }
+    /// Written as plain assignments: a local function writing the copy through key paths made the iOS 27
+    /// compiler (Swift 6.4) crash once this was inlined.
+    @inline(never)
+    static func learn(_ profile: StyleProfile, from r: MirrorReport, date: Date, overwrite: Bool) -> StyleProfile {
+        let me = r.me
+        var p = profile
+        p.skinTone = pick(profile.skinTone, me.skinTone, overwrite)
+        p.undertone = pick(profile.undertone, me.undertone, overwrite)
+        p.skinHex = pick(profile.skinHex, me.skinHex, overwrite)
+        p.contrast = pick(profile.contrast, me.contrast, overwrite)
+        p.bodyType = pick(profile.bodyType, me.bodyType, overwrite)
+        p.build = pick(profile.build, me.build, overwrite)
+        p.faceShape = pick(profile.faceShape, me.faceShape, overwrite)
+        p.facialFullness = pick(profile.facialFullness, me.facialFullness, overwrite)
+        p.hair = pick(profile.hair, me.hair, overwrite)
+        let best: [NamedColor] = (overwrite || profile.bestColors.isEmpty) && !r.bestColors.isEmpty ? r.bestColors : profile.bestColors
+        let avoid: [NamedColor] = (overwrite || profile.avoidColors.isEmpty) && !r.avoidColors.isEmpty ? r.avoidColors : profile.avoidColors
+        p.bestColors = best
+        p.avoidColors = avoid
         p.learnedFrom = "your mirror check of \(Clock.format(date, "d MMM yyyy"))"
         p.updated = date
         return p
+    }
+
+    /// The new value when there is one and the old field is empty (or may be replaced); else the old value.
+    private static func pick(_ old: String, _ new: String, _ overwrite: Bool) -> String {
+        let v = new.trimmed
+        if v.isEmpty { return old }
+        return overwrite || old.trimmed.isEmpty ? v : old
     }
 }

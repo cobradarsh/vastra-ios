@@ -81,12 +81,15 @@ struct MeView: View {
     }
 
     private var profile: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        // Read here: the picker's label is built outside the main actor in newer SDKs.
+        let hasReference = store.data.profile.hasReference
+        let referenceFile = Store.referenceFile
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) {
                 PhotosPicker(selection: $refPick, matching: .images) {
                     ZStack {
-                        if store.data.profile.hasReference {
-                            StoredImage(path: Store.referenceFile, maxEdge: 400, fill: true)
+                        if hasReference {
+                            StoredImage(path: referenceFile, maxEdge: 400, fill: true)
                         } else {
                             t.accent.opacity(0.12)
                             Image(systemName: "person.crop.rectangle").font(.system(size: 26)).foregroundColor(t.accent)
