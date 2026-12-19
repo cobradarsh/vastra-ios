@@ -229,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
             item(host + "/img/big1.jpg", host + "/img/small.jpg", "https://example.com/the-copper-hop/1", "Same again", 640, 480),
             item(host + "/img/tiny.jpg", host + "/img/tiny.jpg", "https://example.net/tiny", "Copper Hop, too small", 120, 90),
             item(host + "/img/big2.jpg", "", "https://example.com/the-copper-hop/2", "The terrace", 640, 480),
-            item(host + "/img/missing.jpg", "", "https://example.net/pandas", "Giant panda behaviour", 800, 600),
+            item(host + "/img/panda.jpg", "", "https://example.net/pandas", "Giant panda behaviour", 800, 600),
         ]
         return "<html><body><div id=\"mmComponent\">" + "".join(rows) + "</div></body></html>"
 
