@@ -41,7 +41,7 @@ struct MirrorView: View {
                     if !store.data.checks.isEmpty {
                         SectionTitle(text: "Recent checks", note: "\(store.data.checks.count)").id("recent")
                         ForEach(store.sortedChecks) { c in
-                            Button { router.mirrorPath.append(.check(c.id)) } label: { CheckRow(check: c) }
+                            Button { router.mirrorPath.append(.check(c.id, zoom: true)) } label: { CheckRow(check: c) }
                                 .buttonStyle(Pressable())
                         }
                     }
@@ -58,7 +58,7 @@ struct MirrorView: View {
         .screen()
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker(onPick: { img in begin(img.uprightJPEG()) }, onDone: { showCamera = false })
+            CameraPicker(onPick: { img in begin(.camera(img, Date())) }, onDone: { showCamera = false })
                 .ignoresSafeArea()
         }
         .onChange(of: pick) { item in
@@ -66,17 +66,17 @@ struct MirrorView: View {
             Task {
                 let d = try? await item.loadTransferable(type: Data.self)
                 pick = nil
-                begin(d)
+                begin(d.map { .file($0) })
             }
         }
         .onAppear { if let p = router.pendingLook, occasion.isEmpty { occasion = p.occasion } }
         .onChange(of: router.pendingLook) { p in if let p = p { occasion = p.occasion } }
     }
 
-    private func begin(_ data: Data?) {
-        guard let d = data else { return }
+    private func begin(_ photo: PhotoSource?) {
+        guard let photo = photo else { return }
         let p = router.pendingLook
-        let id = store.startCheck(photo: d, occasion: occasion, askID: p?.askID, look: p?.look)
+        let id = store.startCheck(photo: photo, occasion: occasion, askID: p?.askID, look: p?.look)
         router.pendingLook = nil
         occasion = ""
         router.mirrorPath.append(.check(id))
@@ -108,7 +108,7 @@ struct MirrorView: View {
                 if CameraPicker.available {
                     PrimaryButton(title: "Camera", icon: "camera.fill") { showCamera = true }
                 }
-                PhotosPicker(selection: $pick, matching: .images) {
+                PhotosPicker(selection: $pick, matching: .images, preferredItemEncoding: .current) {
                     PickLabel(title: CameraPicker.available ? "Photos" : "Choose a photo", icon: "photo.on.rectangle", primary: !CameraPicker.available)
                 }
                 .buttonStyle(Pressable())
@@ -199,8 +199,9 @@ struct CheckRow: View {
     var body: some View {
         HStack(spacing: 14) {
             StoredImage(path: check.photoFile, maxEdge: 300, fill: true)
-                .frame(width: 62, height: 84)
+                .frame(width: 62, height: 84, alignment: .top)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .zoomSource(check.id, radius: 14)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(Fonts.display(17)).foregroundColor(t.text).lineLimit(2)
                 if !check.occasion.isEmpty || !check.lookTitle.isEmpty {
@@ -289,15 +290,10 @@ struct CheckView: View {
     }
 
     private func hero(_ c: MirrorCheck) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            StoredImage(path: c.photoFile, maxEdge: 1400, fill: true)
-                .frame(maxWidth: .infinity)
-                .frame(height: 460)
-                .clipped()
-            LinearGradient(colors: [t.bg.opacity(0), t.bg.opacity(0.92)], startPoint: UnitPoint(x: 0.5, y: 0.45), endPoint: .bottom)
-            if c.report == nil, c.status != .failed { Scan() }
+        VStack(alignment: .leading, spacing: 18) {
+            photo(c)
             if let r = c.report {
-                HStack(alignment: .bottom, spacing: 12) {
+                HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
                         Kicker(text: Clock.day(c.date) + " · " + Clock.time(c.date))
                         Text(r.headline).font(Fonts.display(27)).foregroundColor(t.text)
@@ -306,13 +302,24 @@ struct CheckView: View {
                     Spacer(minLength: 0)
                     ScoreRing(score: r.score, size: 72)
                 }
-                .padding(18)
+                .padding(.horizontal, 2)
             }
         }
-        .frame(height: 460)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(t.line, lineWidth: 1))
         .padding(.top, 6)
+    }
+
+    /// The whole photo, head to shoes: as wide as the page, or narrower when a tall photo would push the verdict
+    /// off the screen.
+    private func photo(_ c: MirrorCheck) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Corner.card, style: .continuous)
+        let ratio = store.images.ratio(c.photoFile) ?? 0.75
+        return StoredImage(path: c.photoFile, maxEdge: 1920, fill: true)
+            .overlay { if c.report == nil, c.status != .failed { Scan() } }
+            .aspectRatio(ratio, contentMode: .fit)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(t.line, lineWidth: 1))
+            .frame(maxWidth: 560 * ratio)
+            .frame(maxWidth: .infinity)
     }
 
     private func working(_ c: MirrorCheck) -> some View {
@@ -350,7 +357,8 @@ struct CheckView: View {
                 }
             }
             if let notes = p?.notes, !notes.isEmpty { LiveNotes(text: notes).padding(.top, 2) }
-            Text("Usually 30 to 60 seconds. You can leave this screen.").font(.system(size: 12)).foregroundColor(t.faint)
+            Text("Usually 30 to 60 seconds. \(BackgroundTime.leaving)").font(.system(size: 12)).foregroundColor(t.faint)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .glass(16)
     }

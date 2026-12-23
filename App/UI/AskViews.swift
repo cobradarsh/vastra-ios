@@ -1,6 +1,17 @@
 import PhotosUI
 import SwiftUI
 
+/// A photo of the place the owner added, with the small copy shown in the form.
+struct OwnPhoto: Identifiable {
+    let id = UUID()
+    let data: Data
+    let small: UIImage?
+
+    static func made(_ data: Data) -> OwnPhoto {
+        OwnPhoto(data: data, small: ImageOps.upright(data, maxEdge: 360).map { UIImage(cgImage: $0) })
+    }
+}
+
 struct AskView: View {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var router: Router
@@ -11,7 +22,7 @@ struct AskView: View {
     @State private var when = AskView.evening(daysAhead: 0)
     @State private var whenChoice = "auto"
     @State private var ownPicks: [PhotosPickerItem] = []
-    @State private var ownPhotos: [Data] = []
+    @State private var ownPhotos: [OwnPhoto] = []
     @FocusState private var focused: Bool
 
     static let activityChoices: [(String, String)] = [
@@ -74,8 +85,9 @@ struct AskView: View {
             guard !items.isEmpty else { return }
             Task {
                 let datas = await Picked.data(items)
+                let made = await Task.detached(priority: .userInitiated) { datas.map(OwnPhoto.made) }.value
                 ownPicks = []
-                ownPhotos = Array((ownPhotos + datas).prefix(4))
+                ownPhotos = Array((ownPhotos + made).prefix(4))
             }
         }
     }
@@ -160,13 +172,13 @@ struct AskView: View {
                     .font(.system(size: 13)).foregroundColor(t.faint).fixedSize(horizontal: false, vertical: true)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
-                        ForEach(Array(ownPhotos.enumerated()), id: \.offset) { i, d in
+                        ForEach(ownPhotos) { p in
                             ZStack(alignment: .topTrailing) {
-                                if let img = UIImage(data: d) {
+                                if let img = p.small {
                                     Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
                                         .frame(width: 74, height: 74).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 }
-                                Button { ownPhotos.remove(at: i) } label: {
+                                Button { ownPhotos.removeAll { $0.id == p.id } } label: {
                                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(t.text)
                                         .padding(5).background(Circle().fill(t.bg.opacity(0.75)))
                                 }
@@ -174,7 +186,8 @@ struct AskView: View {
                             }
                         }
                         if ownPhotos.count < 4 {
-                            PhotosPicker(selection: $ownPicks, maxSelectionCount: 4 - ownPhotos.count, matching: .images) {
+                            PhotosPicker(selection: $ownPicks, maxSelectionCount: 4 - ownPhotos.count, matching: .images,
+                                         preferredItemEncoding: .current) {
                                 Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundColor(t.sub)
                                     .frame(width: 74, height: 74)
                                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(t.line, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
@@ -201,7 +214,7 @@ struct AskView: View {
         guard !text.isEmpty else { return }
         focused = false
         Haptic.tap()
-        let id = store.startAsk(occasion: text, activity: activityText, when: when, own: ownPhotos)
+        let id = store.startAsk(occasion: text, activity: activityText, when: when, own: ownPhotos.map { $0.data })
         occasion = ""
         activities = []
         otherActivity = ""
@@ -461,7 +474,8 @@ struct AskProgressCard: View {
                 }
             }
             if let n = progress?.notes, !n.isEmpty { LiveNotes(text: n).padding(.top, 2) }
-            Text("Usually one to two minutes. You can leave this screen.").font(.system(size: 12)).foregroundColor(t.faint)
+            Text("Usually one to two minutes. \(BackgroundTime.leaving)").font(.system(size: 12)).foregroundColor(t.faint)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .glass(16)
     }
@@ -559,10 +573,8 @@ struct VenueCard: View {
             .padding(16)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(t.card.opacity(0.86)))
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(t.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
+        .modifier(CardSurface())
     }
 }
 

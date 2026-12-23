@@ -7,9 +7,17 @@
 #
 #   bash tools/sim_test.sh                  the oldest iOS from 16 up on this machine, on a Pro Max (closest to the
 #                                           16.5 phone; GitHub's macos-15-intel machines start at iOS 18.5)
-#   VASTRA_SIM=newest bash tools/sim_test.sh  the newest iOS on this machine that has a Pro Max
+#   VASTRA_SIM=newest bash tools/sim_test.sh  the newest iOS on this machine that has a Pro Max, with the iPhone 18
+#                                           code compiled in (IOS27, App/Info-ios27.plist), as in the stock build
+#   VASTRA_PART=screens|ask|themes|requests   one part only (the build machines run the four side by side):
+#                                           the empty app, the mirror and the wardrobe; occasions and Me; the eight
+#                                           themes; the request paths
 set -uo pipefail
 cd "$(dirname "$0")/.."
+
+PART="${VASTRA_PART:-all}"
+case "$PART" in all | screens | ask | themes | requests) ;; *) echo "no such part: $PART"; exit 1 ;; esac
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 BID=com.cobradarsh.vastra
 OUT=build-sim
@@ -18,22 +26,31 @@ SHOTS="$OUT/shots"
 rm -rf "$OUT"
 mkdir -p "$APP" "$SHOTS" "$OUT/crashes"
 
-echo "== build for the simulator"
+echo "== build for the simulator ($PART)"
 set -e
 ARCH="$(uname -m)"
 SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+MIN_IOS=16.0
+FLAGS=()
+if [ "${VASTRA_SIM:-}" = newest ]; then
+    MIN_IOS=27.0
+    FLAGS=(-D IOS27)
+fi
 # shellcheck disable=SC2046
-xcrun --sdk iphonesimulator swiftc -target "$ARCH-apple-ios16.0-simulator" -sdk "$SDK" \
-    -swift-version 5 -Onone -parse-as-library -module-name Vastra \
+xcrun --sdk iphonesimulator swiftc -target "$ARCH-apple-ios$MIN_IOS-simulator" -sdk "$SDK" \
+    -swift-version 5 -Onone -parse-as-library -module-name Vastra ${FLAGS[@]+"${FLAGS[@]}"} \
     $(find App -name '*.swift' | sort) -o "$APP/Vastra"
 xcrun actool App/Assets.xcassets --compile "$APP" --platform iphonesimulator \
-    --minimum-deployment-target 16.0 --target-device iphone \
+    --minimum-deployment-target "$MIN_IOS" --target-device iphone \
     --app-icon AppIcon --output-partial-info-plist "$OUT/assets-info.plist" \
     --errors --warnings --output-format human-readable-text
 cp App/Info.plist "$APP/Info.plist"
 /usr/libexec/PlistBuddy -c "Merge $OUT/assets-info.plist" "$APP/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :UIRequiredDeviceCapabilities" "$APP/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleSupportedPlatforms:0 iPhoneSimulator" "$APP/Info.plist"
+if [ "$MIN_IOS" = 27.0 ]; then
+    /usr/libexec/PlistBuddy -c "Merge App/Info-ios27.plist" -c "Set :MinimumOSVersion $MIN_IOS" "$APP/Info.plist"
+fi
 codesign --force --sign - --timestamp=none "$APP"
 
 echo "== simulator device"
@@ -123,7 +140,9 @@ diag() {
 }
 waitlog() { local i; for i in $(seq 1 "${2:-120}"); do grep -q "$1" "$LOG" 2>/dev/null && return 0; sleep 0.5; done; echo "never logged: $1"; return 1; }
 
+if part screens; then
 echo "== an empty app (no key, no pieces)"
+diag machine
 diag state
 shot 01-mirror-empty
 diag "tab?name=wardrobe"; shot 02-wardrobe-empty
@@ -135,14 +154,18 @@ diag "scroll?to=claude"; shot 06-me-claude-empty
 diag secretcheck
 diag keystate
 diag "scroll?to=profile"
+fi
 
 echo "== demo data (made up, drawn in code, never saved)"
 diag "demo?tab=mirror"
 diag state
+
+if part screens; then
 diag estimate
 shot 10-mirror
 diag "scroll?to=recent"; shot 11-mirror-recent
-diag "open?kind=check&index=0"; shot 12-check-top 2
+# As a tap on its picture opens it (on the newest iOS the picture grows into the screen).
+diag "open?kind=check&index=0&zoom=1"; shot 12-check-top 2.5
 diag "scroll?to=tweaks"; shot 13-check-tweaks
 diag "scroll?to=swaps"; shot 14-check-swaps
 diag "scroll?to=colours"; shot 15-check-colours
@@ -165,11 +188,14 @@ diag "category?name=lower"; shot 22-wardrobe-lower
 diag "category?name=footwear"; shot 23-wardrobe-footwear
 diag "category?name=accessory"; shot 24-wardrobe-accessories
 diag "category?name=upper"
-diag "open?kind=item&index=0"; shot 25-item 2
+diag "open?kind=item&index=0&zoom=1"; shot 25-item 2.5
 diag "scroll?to=wear"; shot 26-item-wear
+diag "toast?text=Added%203%20pieces"; shot 27-toast 0.6
 diag back
 diag "item?index=0"
+fi
 
+if part ask; then
 diag "tab?name=ask"; diag "scroll?to=top"; shot 30-ask-composer
 diag "scroll?to=list"; shot 31-ask-list
 diag "open?kind=ask&index=0"; shot 32-ask-top 2.5
@@ -195,7 +221,9 @@ diag "scroll?to=looks"; shot 46-me-looks
 diag "scroll?to=theme"; shot 47-me-theme
 diag "scroll?to=claude"; shot 48-me-claude
 diag "scroll?to=privacy"; shot 49-me-privacy
+fi
 
+if part themes; then
 echo "== the eight themes"
 for T in dusk slate harbor moss velvet mocha lagoon jade; do
     diag "theme?id=$T"
@@ -205,7 +233,9 @@ for T in dusk slate harbor moss velvet mocha lagoon jade; do
     diag back
 done
 diag "theme?id=dusk"
+fi
 
+if part requests; then
 echo "== the request paths, against the stand-in services"
 PORT=18766
 python3 tests/mock_api.py "$PORT" > "$OUT/mock.log" 2>&1 &
@@ -255,16 +285,29 @@ waitlog "check followup" 90
 diag "scroll?to=followup"; shot 68-check-followup-from-api
 diag back
 
+# A request stopped half-way, as from the Lock Screen: it ends at once and can be tried again.
+diag "setkey?value=sk-ant-test-0000-slow"
+diag "runcheck?occasion=x" 1.2
+diag "stop?kind=check&index=0"
+waitlog "check failed: Stopped" 20
+shot 70-check-stopped 1
+diag back
+
+# The time a request gets once the app is left (nothing is sent to Claude).
+diag "work?seconds=6"
+waitlog "work done" 60
+
 # A key Anthropic refuses: the check fails with a plain message.
 diag "setkey?value=sk-ant-test-0000-bad"
 diag "runcheck?occasion=x"
-waitlog "check failed" 60
+waitlog "check failed: Anthropic" 60
 shot 69-check-bad-key 1
 diag back
 diag "setkey?value="
+kill $MOCK 2>/dev/null
+fi
 diag state
 diag "snapshot?name=end"
-kill $MOCK 2>/dev/null
 
 cp "$LOG" "$OUT/vs-diag.log" 2>/dev/null
 cp "$HOME"/Library/Logs/DiagnosticReports/Vastra* "$OUT/crashes/" 2>/dev/null
@@ -275,12 +318,21 @@ echo "== results"
 cat "$OUT/vs-diag.log"
 FAIL=0
 need() { grep -q -E "$1" "$OUT/vs-diag.log" || { echo "FAIL: $2"; FAIL=1; }; }
-need "state demo=false items=0 " "the empty app"
 need "demo on items=15 checks=2 asks=2" "the demo data did not load"
+if part screens; then
+need "machine cores=[0-9]+ memory=[0-9]+ MB" "the machine hook"
+need "state demo=false items=0 " "the empty app"
 need "secretcheck .*stored=true readback=true .*cleared=true key=none" "a key could not be stored and read back"
+need "open check 0" "the check did not open"
+need "open item 0" "the piece did not open"
+fi
+if part ask; then need "open ask 1" "the occasions did not open"; fi
+if part themes; then need "theme jade" "the last theme"; fi
+if part requests; then
 need "checkkey: Anthropic accepted the key" "the key check"
 need "weather Bengaluru: Bengaluru 21° .*zone=Asia/Kolkata" "the weather lookup"
 need "photos hits=5 named=4 fetched=3" "the venue picture search"
+need "prepared 2 in [0-9]+ ms" "preparing new pieces"
 need "tagging asked=2 got=2" "cataloguing new pieces"
 need "ask research found=true" "venue research"
 need "ask photos hits=5 named=4 kept=3" "venue pictures (only those naming the venue)"
@@ -289,7 +341,11 @@ need "ask done looks=1 photosUsed=1" "no looks through the request path"
 need "ask followup looks=1" "the occasion follow-up"
 need "check done score=8.3 tweaks=1 swaps=2" "no mirror report through the request path"
 need "check followup chars=[0-9]+" "the mirror follow-up"
+need "stop check 0 running=true" "nothing was running to be stopped"
+need "check failed: Stopped before it was finished" "a stopped request did not end"
+need "work done after [0-9]+ s, app active, stopped=false network=true" "work with time of its own"
 need "check failed: Anthropic did not accept the key" "a refused key was not reported"
+fi
 need "snapshot vs-snap-end.png" "the snapshot hook"
 if grep -q "unknown command" "$OUT/vs-diag.log"; then echo "FAIL: a hook was not known"; FAIL=1; fi
 [ -z "$(ls "$OUT/crashes" 2>/dev/null)" ] || { echo "FAIL: crash reports"; FAIL=1; }

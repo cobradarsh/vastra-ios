@@ -1,8 +1,9 @@
 name: Build IPA for a stock iPhone (iOS 27 SDK)
 
-# The copy for a phone without TrollStore (iPhone 18 Pro Max, iOS 27): built with the iOS 27 SDK, no private
-# entitlements, symbols stripped. It is signed ad hoc only; whoever installs it signs it with their certificate.
-# Then every screen is photographed on the newest Pro Max simulator of this machine.
+# The copy for the iPhone 18 Pro Max (iOS 27, no TrollStore): built with the iOS 27 SDK and the code under
+# `#if IOS27`, no private entitlements, symbols stripped. It is signed ad hoc only; whoever installs it signs it with
+# their certificate. Beside it, every screen of the same code is photographed on the newest Pro Max simulator, in four
+# parts at once.
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +22,7 @@ on:
 jobs:
   stock:
     runs-on: ${{ inputs.runner || 'xcode-27' }}
-    timeout-minutes: 50
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -46,6 +47,8 @@ jobs:
           xcrun lipo -info "$APP/Vastra"
           xcrun otool -l "$APP/Vastra" | grep -A5 LC_BUILD_VERSION | head -6
           plutil -p "$APP/Info.plist" | grep -E 'CFBundleIdentifier|MinimumOSVersion|CFBundleShortVersionString|CFBundleVersion|DTSDKName|DTPlatformVersion|NSCamera' || true
+          echo "-- requests that carry on after the app is left:"
+          plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw -o - "$APP/Info.plist" | grep -x 'com.cobradarsh.vastra.stylist.\*'
           echo "-- entitlements (should be none):"
           codesign -d --entitlements - --xml "$APP/Vastra" 2>/dev/null | plutil -p - 2>/dev/null || echo "(none)"
           if codesign -d --entitlements - --xml "$APP/Vastra" 2>/dev/null | grep -q -E 'TROLLSTORE|com.apple.private'; then echo "private entitlements are still in"; exit 1; fi
@@ -62,15 +65,33 @@ jobs:
           path: build/Vastra-stock.ipa
           if-no-files-found: error
 
-      - name: Every screen on the newest Pro Max simulator
+  screens:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [screens, ask, themes, requests]
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest released Xcode on this machine
+        run: |
+          NEWEST=$(ls -d /Applications/Xcode_[0-9]*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          xcodebuild -version
+
+      - name: The newest Pro Max simulator (${{ matrix.part }})
         env:
           VASTRA_SIM: newest
+          VASTRA_PART: ${{ matrix.part }}
         run: bash tools/sim_test.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: simulator-stock
+          name: simulator-stock-${{ matrix.part }}
           path: |
             build-sim/shots
             build-sim/vs-diag.log

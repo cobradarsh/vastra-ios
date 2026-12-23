@@ -30,7 +30,7 @@ struct WardrobeView: View {
                     } else {
                         LazyVGrid(columns: columns, spacing: 20) {
                             ForEach(items) { i in
-                                Button { router.wardrobePath.append(.item(i.id)) } label: { ItemTile(item: i) }
+                                Button { router.wardrobePath.append(.item(i.id, zoom: true)) } label: { ItemTile(item: i) }
                                     .buttonStyle(Pressable())
                                     .id(i.code)
                             }
@@ -142,7 +142,7 @@ struct AddItemsSheet: View {
                         if CameraPicker.available {
                             PrimaryButton(title: "Take a photo", icon: "camera.fill") { showCamera = true }
                         }
-                        PhotosPicker(selection: $picks, maxSelectionCount: 20, matching: .images) {
+                        PhotosPicker(selection: $picks, maxSelectionCount: 20, matching: .images, preferredItemEncoding: .current) {
                             PickLabel(title: loading ? "Loading…" : "Choose photos (up to 20)", icon: "photo.on.rectangle.angled",
                                       primary: !CameraPicker.available)
                         }
@@ -167,10 +167,8 @@ struct AddItemsSheet: View {
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker(onPick: { img in
-                if let d = img.uprightJPEG(maxEdge: 2400) {
-                    store.addItems([d], category: router.category)
-                    added += 1
-                }
+                store.addItems([.camera(img, Date())], category: router.category)
+                added += 1
             }, onDone: { showCamera = false })
             .ignoresSafeArea()
         }
@@ -182,7 +180,7 @@ struct AddItemsSheet: View {
                 picks = []
                 loading = false
                 guard !datas.isEmpty else { return }
-                store.addItems(datas, category: router.category)
+                store.addItems(datas.map { .file($0) }, category: router.category)
                 store.say("Added \(datas.count) piece\(datas.count == 1 ? "" : "s")")
                 dismiss()
             }
@@ -310,9 +308,10 @@ struct ItemView: View {
                             Image(systemName: i.favorite ? "heart.fill" : "heart")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundColor(i.favorite ? t.accent : t.text)
-                                .frame(width: 42, height: 42)
-                                .background(Circle().fill(t.bg.opacity(0.6)))
+                                .frame(width: 44, height: 44)
+                                .floating(Circle())
                         }
+                        .buttonStyle(Pressable())
                         .padding(12)
                     }
                 VStack(alignment: .leading, spacing: 6) {

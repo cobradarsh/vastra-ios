@@ -7,7 +7,8 @@ struct PiecePicture: View {
     @EnvironmentObject private var store: Store
     @Environment(\.theme) private var t
     let item: WardrobeItem
-    var maxEdge = 500
+    /// In pixels: a tile is about 580 wide and 700 high on a Pro Max.
+    var maxEdge = 720
     var radius: CGFloat = 16
 
     var body: some View {
@@ -42,6 +43,7 @@ struct ItemTile: View {
         VStack(alignment: .leading, spacing: 8) {
             PiecePicture(item: item)
                 .aspectRatio(0.84, contentMode: .fit)
+                .zoomSource(item.id, radius: 16)
                 .overlay(alignment: .topLeading) {
                     Text(item.code)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -151,7 +153,11 @@ struct LookBoard: View {
     @EnvironmentObject private var store: Store
     @Environment(\.theme) private var t
     let codes: [String]
+    #if IOS27
+    var height: CGFloat = 320
+    #else
     var height: CGFloat = 290
+    #endif
 
     var body: some View {
         let items = codes.compactMap { store.item(code: $0) }
@@ -194,11 +200,11 @@ private struct BoardPiece: View {
         Button { router.push(.item(item.id)) } label: {
             ZStack(alignment: .bottomLeading) {
                 if item.hasCutout {
-                    StoredImage(path: store.display(item), maxEdge: 500)
+                    StoredImage(path: store.display(item), maxEdge: 720)
                         .shadow(color: .black.opacity(0.4), radius: 9, y: 6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    StoredImage(path: Store.photoFile(item.id), maxEdge: 500, fill: true)
+                    StoredImage(path: Store.photoFile(item.id), maxEdge: 720, fill: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
@@ -368,30 +374,17 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-extension UIImage {
-    /// The photo upright, its long edge at most `maxEdge`, as JPEG.
-    func uprightJPEG(maxEdge: CGFloat = 3024, quality: CGFloat = 0.92) -> Data? {
-        let long = max(size.width, size.height)
-        let k = min(1, maxEdge / max(long, 1))
-        let target = CGSize(width: floor(size.width * k), height: floor(size.height * k))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let img = UIGraphicsImageRenderer(size: target, format: format).image { _ in
-            draw(in: CGRect(origin: .zero, size: target))
-        }
-        return img.jpegData(compressionQuality: quality)
-    }
-}
-
-/// Loads the data of picked photos.
+/// Loads the data of picked photos, all at once, kept in the order they were picked.
 enum Picked {
     static func data(_ items: [PhotosPickerItem]) async -> [Data] {
-        var out: [Data] = []
-        for i in items {
-            if let d = try? await i.loadTransferable(type: Data.self) { out.append(d) }
+        await withTaskGroup(of: (Int, Data?).self) { group in
+            for (n, i) in items.enumerated() {
+                group.addTask { (n, try? await i.loadTransferable(type: Data.self)) }
+            }
+            var got = [Data?](repeating: nil, count: items.count)
+            for await (n, d) in group { got[n] = d }
+            return got.compactMap { $0 }
         }
-        return out
     }
 }
 

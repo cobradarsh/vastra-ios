@@ -24,7 +24,7 @@ struct Progress: Equatable {
 final class Store: ObservableObject {
     static let shared = Store()
 
-    @Published var data = AppData()
+    @Published var data = AppData() { didSet { unsaved = true } }
     @Published var toast: Toast?
     @Published var hasKey = false
     @Published var themeID: String = Pref.d.string(forKey: Pref.theme) ?? Palette.defaultID {
@@ -57,6 +57,16 @@ final class Store: ObservableObject {
     /// such request spends the owner's API credit.
     var demoLive = false
     private var saveWork: DispatchWorkItem?
+    /// Something changed since the file was last written.
+    private var unsaved = false
+    /// Where the file is written: a wardrobe with its answers takes a while to encode, too long for the screen to wait.
+    private static let saver = DispatchQueue(label: "vastra.save", qos: .userInitiated)
+    /// The work on each occasion or mirror check, and the cataloguing, so they can be stopped from the Lock Screen.
+    var work: [UUID: Task<Void, Never>] = [:]
+    var tagWork: Task<Void, Never>?
+    /// The pieces being added, and the time for it. One for all: ten photos taken one after the other are one job.
+    private var adding: [UUID] = []
+    private var addTime: BackgroundTime?
 
     var palette: Palette { Palette.named(themeID) }
 
@@ -76,6 +86,7 @@ final class Store: ObservableObject {
         decoder.dateDecodingStrategy = .iso8601
         if let d = try? decoder.decode(AppData.self, from: raw) {
             data = d
+            unsaved = false
             // Work that was cut off when the app last closed is marked so it can be tried again.
             for i in data.asks.indices where data.asks[i].status == .running || data.asks[i].status == .pending {
                 data.asks[i].status = .failed
@@ -95,20 +106,33 @@ final class Store: ObservableObject {
     func save() {
         guard !demo else { return }
         saveWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.saveNow() }
+        let work = DispatchWorkItem { [weak self] in self?.writeFile(wait: false) }
         saveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    func saveNow() {
+    /// Writes what is not saved yet, and returns once it is on disk (the app is about to leave the screen).
+    func saveNow() { writeFile(wait: true) }
+
+    private func writeFile(wait: Bool) {
         guard !demo else { return }
         saveWork?.cancel()
         saveWork = nil
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        guard let raw = try? encoder.encode(data) else { return }
-        try? raw.write(to: Paths.stateFile, options: [.atomic])
+        guard unsaved else {
+            // A write may still be on its way.
+            if wait { Self.saver.sync {} }
+            return
+        }
+        unsaved = false
+        let copy = data
+        let job: () -> Void = {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            guard let raw = try? encoder.encode(copy) else { return }
+            try? raw.write(to: Paths.stateFile, options: [.atomic])
+        }
+        if wait { Self.saver.sync(execute: job) } else { Self.saver.async(execute: job) }
     }
 
     /// Test hook: show sample data without touching the saved file or the owner's pictures.
@@ -224,14 +248,15 @@ final class Store: ObservableObject {
         item.hasCutout ? Self.cutFile(item.id) : Self.photoFile(item.id)
     }
 
-    /// Adds pieces from photos (or ready cut-outs), then has them catalogued.
-    func addItems(_ photos: [Data], cutouts: [CGImage] = [], category: Category) {
-        var added: [(UUID, Data?, CGImage?)] = []
-        for d in photos {
+    /// Adds pieces from photos (or ready cut-outs), then has them catalogued. The work goes on when the app is left.
+    func addItems(_ photos: [PhotoSource], cutouts: [CGImage] = [], category: Category) {
+        guard !photos.isEmpty || !cutouts.isEmpty else { return }
+        var added: [(UUID, PhotoSource?, CGImage?)] = []
+        for p in photos {
             var item = WardrobeItem(code: data.nextCode(for: category), category: category)
             item.added = Date()
             data.items.append(item)
-            added.append((item.id, d, nil))
+            added.append((item.id, p, nil))
         }
         for c in cutouts {
             var item = WardrobeItem(code: data.nextCode(for: category), category: category)
@@ -242,22 +267,63 @@ final class Store: ObservableObject {
         save()
         Haptic.success()
         for (id, _, _) in added { preparing.insert(id) }
+        adding += added.map { $0.0 }
+        let pieces = added
+        let n = pieces.count
+        if addTime == nil {
+            let time = BackgroundTime("vastra.add", shown: .init(title: "Adding to your wardrobe", subtitle: "Preparing the pictures",
+                                                                 expected: 12 + 3 * Double(n))) { [weak self] in self?.tagWork?.cancel() }
+            addTime = time
+            Task { await followAdding(time) }
+        }
         Task {
-            for (id, photo, cut) in added {
-                await prepare(id, photo: photo, cut: cut)
+            let started = Date()
+            // Several at a time: each takes a second or two, most of it on one core.
+            let lanes = Machine.roomy ? 4 : 2
+            await withTaskGroup(of: Void.self) { group in
+                for lane in 0..<min(lanes, n) {
+                    group.addTask { @MainActor in
+                        for i in stride(from: lane, to: n, by: lanes) {
+                            await self.prepare(pieces[i].0, photo: pieces[i].1, cut: pieces[i].2)
+                        }
+                    }
+                }
             }
-            tagPending()
+            Diag.log("prepared \(n) in \(Int(Date().timeIntervalSince(started) * 1000)) ms, cut out \(pieces.filter { item($0.0)?.hasCutout == true }.count)")
         }
     }
 
+    /// Follows the pieces being added to the end: their pictures, then the stylist's catalogue.
+    private func followAdding(_ time: BackgroundTime) async {
+        while !time.stopped {
+            let all = Double(max(1, adding.count))
+            let left = adding.filter { preparing.contains($0) }.count
+            let read = adding.filter { item($0)?.tagged == true }.count
+            time.reached((0.4 * (all - Double(left)) + 0.6 * Double(read)) / all)
+            if left == 0 {
+                // Does nothing while a request is on its way, and when nothing (more) can be read.
+                tagPending()
+                guard tagRunning else { break }
+                time.say("Your stylist is reading them")
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        adding = []
+        addTime = nil
+        time.end(ok: !time.stopped)
+    }
+
+    /// Ends the work on an occasion or a mirror check (stopped on the Lock Screen while the app was away).
+    func stop(_ id: UUID) { work[id]?.cancel() }
+
     /// Makes a piece's pictures: the photo (long edge 1600), its cut-out where possible, and the card the stylist sees.
-    func prepare(_ id: UUID, photo: Data?, cut: CGImage?) async {
+    func prepare(_ id: UUID, photo: PhotoSource?, cut: CGImage?) async {
         let root = images.root
         let result = await Task.detached(priority: .userInitiated) { () -> (photo: Data?, cut: Data?, card: Data?, colors: [NamedColor]) in
             var photoJPEG: Data?
             var cutImage: CGImage? = cut
             var base: CGImage?
-            if let p = photo, let big = ImageOps.upright(p, maxEdge: 1600) {
+            if let p = photo, let big = p.upright(maxEdge: 1600) {
                 base = big
                 photoJPEG = ImageOps.jpeg(big, quality: 0.85)
                 if cutImage == nil { cutImage = Imaging.cutout(big) }

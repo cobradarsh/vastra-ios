@@ -125,6 +125,53 @@ enum StreamEvent: Equatable {
     case search(String)
 }
 
+/// Gathers a stream's pieces and hands them on a few times a second. Every screen that shows the stylist at work is
+/// drawn again for each piece handed on; doing that for every word cost frames and battery for nothing anyone sees.
+final class StreamGather: @unchecked Sendable {
+    struct Pieces: Equatable {
+        var notes = ""
+        /// Characters of the answer.
+        var written = 0
+        var searches: [String] = []
+    }
+
+    private let lock = NSLock()
+    private var held = Pieces()
+    private var due = false
+    private let every: Double
+    private let queue: DispatchQueue
+    private let hand: (Pieces) -> Void
+
+    /// `hand` is called on `queue`, at most once every `every` seconds.
+    init(every: Double = 0.15, queue: DispatchQueue = .main, hand: @escaping (Pieces) -> Void) {
+        self.every = every
+        self.queue = queue
+        self.hand = hand
+    }
+
+    func take(_ ev: StreamEvent) {
+        lock.lock()
+        switch ev {
+        case let .thinking(s): held.notes += s
+        case let .text(s): held.written += s.count
+        case let .search(q): held.searches.append(q)
+        }
+        let first = !due
+        due = true
+        lock.unlock()
+        if first { queue.asyncAfter(deadline: .now() + every) { self.deliver() } }
+    }
+
+    private func deliver() {
+        lock.lock()
+        let pieces = held
+        held = Pieces()
+        due = false
+        lock.unlock()
+        hand(pieces)
+    }
+}
+
 /// What one request asks for.
 struct ClaudeAsk {
     var system: String

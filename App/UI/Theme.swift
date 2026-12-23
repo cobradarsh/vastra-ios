@@ -95,11 +95,28 @@ struct Backdrop: View {
     }
 }
 
+/// Corner sizes. The iPhone 18 build follows the rounder shapes of iOS 26 and later.
+enum Corner {
+    #if IOS27
+    static let card: CGFloat = 26
+    #else
+    static let card: CGFloat = 22
+    #endif
+}
+
 extension View {
-    /// A glass card: frosted, tinted with the palette, with a hairline edge.
-    func glass(_ padding: CGFloat = 16, radius: CGFloat = 22, tint: Color? = nil) -> some View {
+    /// A card in the palette's colour, with a hairline edge.
+    func glass(_ padding: CGFloat = 16, radius: CGFloat = Corner.card, tint: Color? = nil) -> some View {
         modifier(GlassCard(padding: padding, radius: radius, tint: tint))
     }
+
+    /// A control or message that floats over the page: Liquid Glass on the iPhone 18, frosted before that.
+    func floating<S: InsettableShape>(_ shape: S, tint: Color? = nil) -> some View {
+        modifier(FloatingSurface(shape: shape, tint: tint))
+    }
+
+    /// Where a screen grows from when this opens it (see ZoomedScreen).
+    func zoomSource(_ id: UUID, radius: CGFloat) -> some View { modifier(ZoomSource(id: id, radius: radius)) }
 
     /// The screen's background and, before iOS 26, solid bars in the palette's colour.
     func screen() -> some View { modifier(ScreenStyle()) }
@@ -116,13 +133,111 @@ struct GlassCard: ViewModifier {
     var tint: Color?
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return content
+        content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(CardSurface(radius: radius, tint: tint))
+    }
+}
+
+/// What a card is made of. On iOS 16 to 26: the card colour over frosted glass. On the iPhone 18: the card colour,
+/// lit from above. iOS 26 and later keep glass for the controls that float over a page, and a long page of blurs
+/// is what costs a phone its frames and battery.
+struct CardSurface: ViewModifier {
+    @Environment(\.theme) private var t
+    var radius: CGFloat = Corner.card
+    var tint: Color?
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        #if IOS27
+        content
+            .background {
+                ZStack {
+                    shape.fill(t.card.opacity(tint == nil ? 0.92 : 0.7))
+                    if let c = tint { shape.fill(c) }
+                }
+            }
+            .overlay(shape.strokeBorder(LinearGradient(colors: [t.text.opacity(0.2), t.text.opacity(0.06)], startPoint: .top, endPoint: .bottom),
+                                        lineWidth: 1))
+        #else
+        content
             .background(shape.fill((tint ?? t.card).opacity(0.86)))
             .background(.ultraThinMaterial, in: shape)
             .overlay(shape.strokeBorder(t.line, lineWidth: 1))
+        #endif
+    }
+}
+
+struct FloatingSurface<S: InsettableShape>: ViewModifier {
+    @Environment(\.theme) private var t
+    let shape: S
+    var tint: Color?
+
+    func body(content: Content) -> some View {
+        #if IOS27
+        if let c = tint {
+            content.glassEffect(.regular.tint(c).interactive(), in: shape)
+        } else {
+            content.glassEffect(.regular.interactive(), in: shape)
+        }
+        #else
+        content
+            .background(shape.fill(tint ?? t.raised.opacity(0.92)))
+            .background(.ultraThinMaterial, in: shape)
+            .overlay(shape.strokeBorder(t.line, lineWidth: tint == nil ? 1 : 0))
+        #endif
+    }
+}
+
+private struct ZoomSpaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    /// Shared by the tiles and the screens they open.
+    var zoomSpace: Namespace.ID? {
+        get { self[ZoomSpaceKey.self] }
+        set { self[ZoomSpaceKey.self] = newValue }
+    }
+}
+
+struct ZoomSource: ViewModifier {
+    @Environment(\.zoomSpace) private var space
+    let id: UUID
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        #if IOS27
+        if let s = space {
+            content.matchedTransitionSource(id: id, in: s) { source in
+                source.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// On the iPhone 18 a piece or a check grows out of the picture that was tapped, and shrinks back into it.
+struct ZoomedScreen: ViewModifier {
+    @Environment(\.zoomSpace) private var space
+    /// Nil when it was opened from somewhere else (it then slides in).
+    let id: UUID?
+
+    func body(content: Content) -> some View {
+        #if IOS27
+        if let s = space, let i = id {
+            content.navigationTransition(.zoom(sourceID: i, in: s))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
 
@@ -268,8 +383,7 @@ struct RoundButton: View {
                 .font(.system(size: size * 0.4, weight: .semibold))
                 .foregroundColor(filled ? t.onAccent : t.text)
                 .frame(width: size, height: size)
-                .background(Circle().fill(filled ? t.accent : t.raised.opacity(0.75)))
-                .overlay(Circle().strokeBorder(t.line, lineWidth: filled ? 0 : 1))
+                .floating(Circle(), tint: filled ? t.accent : nil)
         }
         .buttonStyle(Pressable())
     }
@@ -558,9 +672,7 @@ struct ToastView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(Capsule().fill(t.raised.opacity(0.92)))
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(t.line, lineWidth: 1))
+        .floating(Capsule())
         .shadow(color: .black.opacity(0.45), radius: 14, y: 5)
     }
 }
@@ -598,7 +710,7 @@ struct Dots: View {
     @Environment(\.theme) private var t
 
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 5) {
                 ForEach(0..<3, id: \.self) { i in
@@ -615,7 +727,7 @@ struct Scan: View {
     @Environment(\.theme) private var t
 
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
             GeometryReader { g in
                 let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6
                 LinearGradient(colors: [t.accent.opacity(0), t.accent.opacity(0.35), t.accent.opacity(0)], startPoint: .top, endPoint: .bottom)

@@ -86,7 +86,7 @@ struct MeView: View {
         let referenceFile = Store.referenceFile
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) {
-                PhotosPicker(selection: $refPick, matching: .images) {
+                PhotosPicker(selection: $refPick, matching: .images, preferredItemEncoding: .current) {
                     ZStack {
                         if hasReference {
                             StoredImage(path: referenceFile, maxEdge: 400, fill: true)

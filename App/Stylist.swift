@@ -5,11 +5,16 @@ import UIKit
 /// follow-up questions after each.
 extension Store {
     /// The API's content blocks for a message: text as it is, pictures read from their files (or given in `files`).
-    func content(_ blocks: [SentBlock], cacheLast: Bool, files: [String: Data] = [:]) -> [[String: Any]] {
+    func content(_ blocks: [SentBlock], cacheLast: Bool, files: [String: Data] = [:]) async -> [[String: Any]] {
+        await Self.encode(blocks, cacheLast: cacheLast, files: files, root: images.root)
+    }
+
+    /// Off the main thread: a wardrobe's pictures come to several megabytes.
+    nonisolated private static func encode(_ blocks: [SentBlock], cacheLast: Bool, files: [String: Data], root: URL) async -> [[String: Any]] {
         var out: [[String: Any]] = []
         for b in blocks {
             if !b.file.isEmpty {
-                guard let d = files[b.file] ?? images.data(b.file) else { continue }
+                guard let d = files[b.file] ?? (try? Data(contentsOf: root.appendingPathComponent(b.file))) else { continue }
                 out.append(["type": "image",
                             "source": ["type": "base64", "media_type": "image/jpeg", "data": d.base64EncodedString()] as [String: Any]])
             } else if !b.text.isEmpty {
@@ -32,31 +37,45 @@ extension Store {
     }
 
     private func message(_ error: Error) -> String {
-        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        if Task.isCancelled { return "Stopped before it was finished. Tap Try again." }
+        return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 
-    nonisolated private func notes(_ id: UUID) -> @Sendable (StreamEvent) -> Void {
-        { ev in
-            Task { @MainActor in
-                guard var p = self.progress[id] else { return }
-                switch ev {
-                case let .thinking(s):
-                    p.notes += s
-                    if p.notes.count > 1600 { p.notes = String(p.notes.suffix(1200)) }
-                case let .text(s):
-                    p.written += s.count
-                case let .search(q):
-                    p.searches.append(q)
-                }
+    /// Puts what a stream sends on the screen.
+    private func notes(_ id: UUID) -> (StreamEvent) -> Void {
+        let gather = StreamGather { [weak self] got in
+            MainActor.assumeIsolated {
+                guard let self = self, var p = self.progress[id] else { return }
+                p.notes += got.notes
+                if p.notes.count > 1600 { p.notes = String(p.notes.suffix(1200)) }
+                p.written += got.written
+                p.searches += got.searches
                 self.progress[id] = p
             }
         }
+        return { gather.take($0) }
     }
 
-    /// Keeps a request going for a while after the owner switches apps.
-    private func background(_ name: String) -> BackgroundTime { BackgroundTime(name) }
+    /// Runs the work on an occasion or a mirror check, kept by its id so that it can be stopped.
+    private func start(_ id: UUID, _ job: @escaping @MainActor () async -> Void) {
+        work[id] = Task { @MainActor in
+            await job()
+            self.work[id] = nil
+        }
+    }
 
-    private func end(_ task: BackgroundTime) { task.end() }
+    /// Time for a request the owner has just started, on past the moment they leave the app.
+    private func time(_ name: String, for id: UUID, _ title: String, _ subtitle: String, seconds: Double) -> BackgroundTime {
+        BackgroundTime(name, shown: .init(title: title, subtitle: subtitle, expected: seconds)) { [weak self] in self?.stop(id) }
+    }
+
+    private func askTime(_ id: UUID) -> BackgroundTime {
+        time("vastra.ask", for: id, "Your stylist is on it", "Starting", seconds: 110)
+    }
+
+    private func checkTime(_ id: UUID) -> BackgroundTime {
+        time("vastra.check", for: id, "Mirror check", "Reading your photo", seconds: 55)
+    }
 
     // MARK: Cataloguing
 
@@ -70,7 +89,7 @@ extension Store {
         let batch = Array(pending.prefix(6))
         tagRunning = true
         for i in batch { tagging.insert(i.id) }
-        Task {
+        tagWork = Task {
             let ok = await runTagging(batch.map { $0.id })
             for i in batch { tagging.remove(i.id) }
             tagRunning = false
@@ -81,8 +100,8 @@ extension Store {
     /// Catalogues up to six pieces in one request. False when it failed (the pieces are then left for later).
     func runTagging(_ ids: [UUID]) async -> Bool {
         guard let c = client else { return false }
-        let task = background("vastra.tag")
-        defer { end(task) }
+        let task = BackgroundTime("vastra.tag")
+        defer { task.end() }
         let pieces = ids.compactMap { item($0) }
         // A larger picture than the card, made fresh: the cut-out on grey, or the photo.
         var files: [String: Data] = [:]
@@ -103,8 +122,8 @@ extension Store {
             list.append((n + 1, piece.category, key))
         }
         guard !list.isEmpty else { return false }
-        let req = ClaudeAsk(system: Prompts.system,
-                            messages: [["role": "user", "content": content(Prompts.tagging(list), cacheLast: false, files: files)]],
+        let sent = await content(Prompts.tagging(list), cacheLast: false, files: files)
+        let req = ClaudeAsk(system: Prompts.system, messages: [["role": "user", "content": sent]],
                             effort: "low", schema: Prompts.tagSchema, maxTokens: 8000)
         do {
             let reply = try await c.send(req)
@@ -153,7 +172,9 @@ extension Store {
         save()
         let id = a.id
         let folder = a.folder
-        Task {
+        // From the tap on, not only once the photos are ready: the phone may be locked straight away.
+        let time = client == nil ? nil : askTime(id)
+        start(id) { [self] in
             var n = 0
             for d in own {
                 let jpeg = await Task.detached(priority: .userInitiated) { ImageOps.prepared(d, maxEdge: 1024, quality: 0.82) }.value
@@ -163,7 +184,7 @@ extension Store {
                 images.write(j, file)
                 updateAsk(id) { $0.photos.append(VenuePhoto(label: "", file: file, mine: true)) }
             }
-            await runAsk(id)
+            await runAsk(id, time)
         }
         return id
     }
@@ -171,27 +192,29 @@ extension Store {
     func retryAsk(_ id: UUID) {
         guard let a = ask(id), progress[id] == nil else { return }
         if a.status == .failed, a.result != nil, a.thread.last?.mine == true {
-            Task { await runAskFollowUp(id) }
+            start(id) { [self] in await runAskFollowUp(id) }
         } else {
-            Task { await runAsk(id) }
+            start(id) { [self] in await runAsk(id) }
         }
     }
 
-    func runAsk(_ id: UUID) async {
+    func runAsk(_ id: UUID, _ given: BackgroundTime? = nil) async {
+        var task = given
+        defer { task?.end(ok: ask(id)?.status == .done) }
         guard progress[id] == nil, let first = ask(id) else { return }
         errors[id] = nil
         guard let c = client else {
             updateAsk(id) { $0.status = .failed; $0.error = ClaudeError.noKey.localizedDescription }
             return
         }
-        let task = background("vastra.ask")
-        defer { end(task) }
+        if task == nil { task = askTime(id) }
         progress[id] = Progress(started: Date(), stage: first.stage)
         updateAsk(id) { $0.status = .running; $0.error = ""; $0.model = c.config.model }
         defer { progress[id] = nil }
         do {
             if ask(id)?.stage == .research {
                 progress[id]?.stage = .research
+                task?.say("Finding the place")
                 guard let a = ask(id) else { return }
                 let text = Prompts.research(occasion: a.occasion, activity: a.activity, when: a.when, city: data.profile.city)
                 let reply = try await c.send(ClaudeAsk(system: Prompts.system, messages: [["role": "user", "content": text]],
@@ -211,10 +234,12 @@ extension Store {
             }
             if ask(id)?.stage == .photos {
                 progress[id]?.stage = .photos
+                task?.say("Looking at photos of it")
                 if let a = ask(id), let v = a.venue, v.found, !v.imageQuery.trimmed.isEmpty {
                     let finder = photoFinder
                     let found = await finder.venueHits(v.imageQuery, name: v.name.trimmed.isEmpty ? v.imageQuery : v.name)
                     let got = await finder.fetch(found.named, limit: 6)
+                    try Task.checkCancellation()
                     var photos: [VenuePhoto] = []
                     for (n, g) in got.enumerated() {
                         let file = "\(a.folder)/v\(n + 1).jpg"
@@ -228,17 +253,20 @@ extension Store {
             }
             if ask(id)?.stage == .weather {
                 progress[id]?.stage = .weather
+                task?.say("Checking the weather and the light")
                 if let a = ask(id) {
                     let city = (a.venue?.city.nilIfEmpty ?? data.profile.city).trimmed
                     if !city.isEmpty, let w = await weather.note(city: city, at: a.when) {
                         updateAsk(id) { $0.weather = w }
                     }
+                    try Task.checkCancellation()
                     Diag.log("ask weather city=\(city.isEmpty ? "-" : "set") got=\(ask(id)?.weather != nil)")
                 }
                 updateAsk(id) { $0.stage = .styling }
             }
             if ask(id)?.stage == .styling {
                 progress[id]?.stage = .styling
+                task?.say("Putting your looks together")
                 guard var a = ask(id) else { return }
                 // Labels: the web's photos first (V1...), then the owner's own.
                 var n = 0
@@ -254,8 +282,8 @@ extension Store {
                     photos: labelled.map { (Prompts.VenuePhotoLabel(label: $0.label, host: $0.host, title: $0.title, mine: $0.mine), $0.file) },
                     query: a.venue?.imageQuery ?? "", profile: data.profile, reference: referenceFile,
                     items: data.items, thumbs: cards())
-                let req = ClaudeAsk(system: Prompts.system,
-                                    messages: [["role": "user", "content": content(blocks, cacheLast: true)]],
+                let sent = await content(blocks, cacheLast: true)
+                let req = ClaudeAsk(system: Prompts.system, messages: [["role": "user", "content": sent]],
                                     effort: "high", schema: Prompts.askSchema, maxTokens: 32000)
                 let reply = try await c.stream(req, onEvent: notes(id))
                 record(reply, task: "Occasion styling")
@@ -286,7 +314,7 @@ extension Store {
         let t = text.trimmed
         guard !t.isEmpty, progress[id] == nil, ask(id)?.result != nil else { return }
         updateAsk(id) { $0.thread.append(ChatTurn(mine: true, text: t)) }
-        Task { await runAskFollowUp(id) }
+        start(id) { [self] in await runAskFollowUp(id) }
     }
 
     /// Earlier rounds that got an answer, as messages (a question left unanswered is left out).
@@ -311,12 +339,12 @@ extension Store {
         guard progress[id] == nil, let a = ask(id), let last = a.thread.last, last.mine else { return }
         errors[id] = nil
         guard let c = client else { errors[id] = ClaudeError.noKey.localizedDescription; return }
-        let task = background("vastra.followup")
-        defer { end(task) }
+        let task = time("vastra.followup", for: id, "Your stylist is on it", "Answering your question", seconds: 45)
+        defer { task.end(ok: errors[id] == nil) }
         progress[id] = Progress(started: Date(), stage: .styling)
         defer { progress[id] = nil }
-        var messages: [[String: Any]] = [["role": "user", "content": content(a.sent, cacheLast: true)],
-                                         ["role": "assistant", "content": a.raw]]
+        let sent = await content(a.sent, cacheLast: true)
+        var messages: [[String: Any]] = [["role": "user", "content": sent], ["role": "assistant", "content": a.raw]]
         messages += history(Array(a.thread.dropLast()), question: Prompts.askFollowUp)
         messages.append(["role": "user", "content": Prompts.askFollowUp(last.text)])
         let req = ClaudeAsk(system: Prompts.system, messages: messages, effort: "medium", schema: Prompts.askSchema, maxTokens: 24000)
@@ -340,7 +368,7 @@ extension Store {
     // MARK: Mirror checks
 
     @discardableResult
-    func startCheck(photo: Data, occasion: String, askID: UUID? = nil, look: Look? = nil) -> UUID {
+    func startCheck(photo: PhotoSource, occasion: String, askID: UUID? = nil, look: Look? = nil) -> UUID {
         var c = MirrorCheck()
         c.occasion = occasion.trimmed
         c.askID = askID
@@ -352,22 +380,27 @@ extension Store {
         let id = c.id
         let photoFile = c.photoFile, faceFile = c.faceFile
         progress[id] = Progress(started: Date(), stage: .research)
-        Task {
+        let time = client == nil ? nil : checkTime(id)
+        start(id) { [self] in
             let made = await Task.detached(priority: .userInitiated) { () -> (main: Data?, face: Data?, taken: Date?) in
-                guard let big = ImageOps.upright(photo, maxEdge: 3024) else { return (nil, nil, nil) }
+                // In a full-length photo the face is a small part: with the memory for it, it is cut from all the
+                // camera's pixels (24 megapixels, 5712 on the long edge).
+                guard let big = photo.upright(maxEdge: Machine.roomy ? 5712 : 3024) else { return (nil, nil, nil) }
                 let main = ImageOps.scaled(big, maxEdge: 2048).flatMap { ImageOps.jpeg($0, quality: 0.86) }
-                let face = Imaging.face(in: big).flatMap { ImageOps.scaled($0, maxEdge: 768) }.flatMap { ImageOps.jpeg($0, quality: 0.88) }
-                return (main, face, ImageOps.taken(photo))
+                let face = Imaging.face(in: big).flatMap { ImageOps.scaled($0, maxEdge: Machine.roomy ? 1024 : 768) }
+                    .flatMap { ImageOps.jpeg($0, quality: 0.88) }
+                return (main, face, photo.taken)
             }.value
             progress[id] = nil
             guard let main = made.main else {
                 updateCheck(id) { $0.status = .failed; $0.error = "That photo could not be read. Try another one." }
+                time?.end(ok: false)
                 return
             }
             images.write(main, photoFile)
             if let f = made.face { images.write(f, faceFile) }
             updateCheck(id) { $0.hasFace = made.face != nil; $0.taken = made.taken }
-            await runCheck(id)
+            await runCheck(id, time)
         }
         return id
     }
@@ -375,13 +408,15 @@ extension Store {
     func retryCheck(_ id: UUID) {
         guard let c = check(id), progress[id] == nil else { return }
         if c.report != nil, c.thread.last?.mine == true {
-            Task { await runCheckFollowUp(id) }
+            start(id) { [self] in await runCheckFollowUp(id) }
         } else {
-            Task { await runCheck(id) }
+            start(id) { [self] in await runCheck(id) }
         }
     }
 
-    func runCheck(_ id: UUID) async {
+    func runCheck(_ id: UUID, _ given: BackgroundTime? = nil) async {
+        var task = given
+        defer { task?.end(ok: check(id)?.status == .done) }
         guard progress[id] == nil, let first = check(id) else { return }
         errors[id] = nil
         guard images.exists(first.photoFile) else {
@@ -392,8 +427,7 @@ extension Store {
             updateCheck(id) { $0.status = .failed; $0.error = ClaudeError.noKey.localizedDescription }
             return
         }
-        let task = background("vastra.check")
-        defer { end(task) }
+        if task == nil { task = checkTime(id) }
         progress[id] = Progress(started: Date(), stage: .styling)
         defer { progress[id] = nil }
         updateCheck(id) { $0.status = .running; $0.error = ""; $0.model = c.config.model }
@@ -409,13 +443,16 @@ extension Store {
             if first.weather == nil, !data.profile.city.trimmed.isEmpty {
                 progress[id]?.stage = .weather
                 if let w = await weather.note(city: data.profile.city, at: ctx.now) { updateCheck(id) { $0.weather = w } }
+                try Task.checkCancellation()
                 progress[id]?.stage = .styling
             }
             ctx.weather = check(id)?.weather
             let blocks = Prompts.mirror(ctx, photo: first.photoFile, face: first.hasFace ? first.faceFile : nil,
                                         profile: data.profile, items: data.items, thumbs: cards())
-            let req = ClaudeAsk(system: Prompts.system, messages: [["role": "user", "content": content(blocks, cacheLast: true)]],
+            let sent = await content(blocks, cacheLast: true)
+            let req = ClaudeAsk(system: Prompts.system, messages: [["role": "user", "content": sent]],
                                 effort: "high", schema: Prompts.mirrorSchema, maxTokens: 32000)
+            task?.say("Colours, fit and proportions")
             let reply = try await c.stream(req, onEvent: notes(id))
             record(reply, task: "Mirror check")
             guard let r = Answers.mirror(reply.text, items: data.items) else {
@@ -446,19 +483,19 @@ extension Store {
         let t = text.trimmed
         guard !t.isEmpty, progress[id] == nil, check(id)?.report != nil else { return }
         updateCheck(id) { $0.thread.append(ChatTurn(mine: true, text: t)) }
-        Task { await runCheckFollowUp(id) }
+        start(id) { [self] in await runCheckFollowUp(id) }
     }
 
     func runCheckFollowUp(_ id: UUID) async {
         guard progress[id] == nil, let ch = check(id), let last = ch.thread.last, last.mine else { return }
         errors[id] = nil
         guard let c = client else { errors[id] = ClaudeError.noKey.localizedDescription; return }
-        let task = background("vastra.followup")
-        defer { end(task) }
+        let task = time("vastra.followup", for: id, "Your stylist is on it", "Answering your question", seconds: 30)
+        defer { task.end(ok: errors[id] == nil) }
         progress[id] = Progress(started: Date(), stage: .styling)
         defer { progress[id] = nil }
-        var messages: [[String: Any]] = [["role": "user", "content": content(ch.sent, cacheLast: true)],
-                                         ["role": "assistant", "content": ch.raw]]
+        let sent = await content(ch.sent, cacheLast: true)
+        var messages: [[String: Any]] = [["role": "user", "content": sent], ["role": "assistant", "content": ch.raw]]
         messages += history(Array(ch.thread.dropLast()), question: Prompts.mirrorFollowUp)
         messages.append(["role": "user", "content": Prompts.mirrorFollowUp(last.text)])
         let req = ClaudeAsk(system: Prompts.system, messages: messages, effort: "medium", schema: nil, maxTokens: 16000)
@@ -482,22 +519,5 @@ extension Store {
         data.profile = Answers.learn(data.profile, from: r, date: check(id)?.date ?? Date(), overwrite: true)
         save()
         say("Profile updated from this check")
-    }
-}
-
-/// A request's extra time after the owner switches apps (iOS gives about half a minute). When it runs out, the time
-/// is handed back (the request then fails and says so): iOS stops an app that keeps it past the end.
-@MainActor
-final class BackgroundTime {
-    private var id: UIBackgroundTaskIdentifier = .invalid
-
-    init(_ name: String) {
-        id = UIApplication.shared.beginBackgroundTask(withName: name) { [self] in end() }
-    }
-
-    func end() {
-        guard id != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(id)
-        id = .invalid
     }
 }

@@ -22,6 +22,7 @@ The last part of the key picks the behaviour ("sk-ant-test-0000-<scenario>"):
 import base64
 import json
 import re
+import socketserver
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -417,6 +418,15 @@ SMALL = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8
 TINY = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCABaAHgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCzJIF+tV2kZqQkk5NJXJY6wqN4VYdKkopgZs8TRnnpUNasqCRSDWZIuxyK1jK5lJWG05F3OBTamtRmUVT2JW5oRrtQCrtivzE1Uq1ZvtyK52blxnC0zzvaoiSTk0lSItKwbpS1WVipqyDkZpAFFFFAGPRRRVjCiiigAqrPbF33CrVFNOwmrmY9u69qSE7JBnitTGahktlkORxVqfchw7EwORmrEC4GarKjRqAeR61ahOUrNlklFGaUDd0qQAdasqMKKZHHjk1J0pAFFVbu4ZRtiBLUVSjcRTdCjYNNq26BxUDQsOlO5RHRTtjelPWEnrQBFRVsRrtxiq8ibT7UXAZRSgFjgVbhtM8vQBXJ3REY5HSqf2mWPgIa3ViRRwopTFGf4R+VCkiWc1JdzMeSRSR3kyHIc1uz6fDKv3cH2rHvNPktySBlfWtYyi9CGmi3a6qWIWTg+tXvMLDOeK5rpWpptwWHlseRUzhbVDjLozQooorIsKKKKACiiigApGUMMGlpyDLUALbQBPmPWrFA4opAFFFFABSOiupVhkGlooA5zUrQ28uQPlNQ2blbhcVvalCJbZs9RWHZRlrgD0NdEZXjqZtWZuDpRQOlFYGgUUUUAFFFFABUsP3qiqSI4agCeiiikAUUUUAFFFFADZRujYe1Z9lYmMs7DBJrSopp2VhWIlh9aKlopDMcXbZ5FWEuEbvis+gVq4oDVDA9DRVS0J31bqGrAFKDg0lFICyjblp1Qw9ampAFFFFABRRQehoAr3F2sTAdakjmSQZU1k3X+uakgJDcE1fLoBt0VHb8xiioA//Z'
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer asks for this machine's full name here, which takes over half a minute on GitHub's Macs.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 18765
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    Server(("127.0.0.1", port), Handler).serve_forever()

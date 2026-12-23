@@ -429,6 +429,8 @@ func testEstimate() {
     check(abs(ClaudeModel.cost(model: "claude-opus-5-5", input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000, searches: 3) - 29.23) < 0.0001, "cost per million")
     check(abs(ClaudeModel.cost(model: "claude-fable-5-2", input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, searches: 0) - 8) < 0.0001, "Fable price")
     check(ClaudeModel.named("nope").id == ClaudeModel.default, "unknown model")
+    let bar = [0.0, 10, 50, 100, 200, 1000].map { Estimate.progress(after: $0, expected: 100) }
+    check(bar[0] == 0 && zip(bar, bar.dropFirst()).allSatisfy { $0 < $1 } && bar[3] > 0.75 && bar[5] < 1, "the bar always moves on and never says finished: \(bar)")
 }
 
 func testImages() {
@@ -461,6 +463,45 @@ func testImages() {
         }
     }
     check(ColorName.name(RGB(hex: "#1D2642")!) == "Navy" && ColorName.name(RGB(hex: "#F7F7F5")!) == "White", "colour names")
+
+    // An iPhone's photos are in Display P3. What is kept and sent is sRGB, and it is the same colour.
+    let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    let skin = CGColor(colorSpace: p3, components: [0.74, 0.52, 0.40, 1])!
+    if let ctx = CGContext(data: nil, width: 160, height: 120, bitsPerComponent: 8, bytesPerRow: 640, space: p3,
+                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+       let want = skin.converted(to: ImageOps.sRGB, intent: .defaultIntent, options: nil)?.components {
+        ctx.setFillColor(skin)
+        ctx.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
+        let space = { (i: CGImage?) -> String in (i?.colorSpace?.name as String?) ?? "none" }
+        let photo = ctx.makeImage().flatMap { ImageOps.encode($0, type: "public.jpeg", quality: 0.95) } ?? Data()
+        check(space(ImageOps.upright(photo, maxEdge: 160)) == CGColorSpace.displayP3 as String, "the test photo is in Display P3")
+        for edge in [160, 100] {
+            let kept = ImageOps.prepared(photo, maxEdge: edge, quality: 0.95).flatMap { ImageOps.upright($0, maxEdge: edge) }
+            check(space(kept) == CGColorSpace.sRGB as String, "kept in sRGB at \(edge): \(space(kept))")
+            let got = kept.flatMap { ImageOps.pixels($0, maxEdge: 8) }.map { $0.bytes.prefix(3).map { Double($0) } } ?? []
+            check(got.count == 3 && zip(got, want).allSatisfy { abs($0 - Double($1) * 255) <= 4 }, "the same colour at \(edge): \(got) for \(want.map { Double($0) * 255 })")
+        }
+    } else {
+        check(false, "no Display P3 picture could be made")
+    }
+}
+
+// MARK: A stream's pieces, gathered
+
+func testGather() async {
+    let queue = DispatchQueue(label: "gather")
+    var handed: [StreamGather.Pieces] = []
+    let g = StreamGather(every: 0.05, queue: queue) { handed.append($0) }
+    for i in 0..<200 {
+        g.take(.thinking("a"))
+        g.take(.text("bcd"))
+        if i == 100 { g.take(.search("q")) }
+        if i % 20 == 0 { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+    try? await Task.sleep(nanoseconds: 400_000_000)
+    let got = queue.sync { handed }
+    check(got.map { $0.notes.count }.reduce(0, +) == 200 && got.map { $0.written }.reduce(0, +) == 600 && got.flatMap { $0.searches } == ["q"], "nothing of a stream is lost")
+    check(got.count >= 1 && got.count <= 12, "401 pieces handed on in \(got.count) goes")
 }
 
 // MARK: The API client, offline
@@ -811,6 +852,7 @@ struct CoreTests {
         testPalettes()
         testEstimate()
         testImages()
+        await testGather()
         testClient()
         if args.count > 1 {
             await testHTTP(args[1])

@@ -55,8 +55,9 @@ enum ImageOps {
         return out as Data
     }
 
+    /// A JPEG in sRGB (see `srgb`), on light grey when the picture has transparency.
     static func jpeg(_ image: CGImage, quality: Double = 0.85) -> Data? {
-        encode(hasAlpha(image) ? (flattened(image) ?? image) : image, type: "public.jpeg", quality: quality)
+        encode(hasAlpha(image) ? (flattened(image) ?? image) : srgb(image), type: "public.jpeg", quality: quality)
     }
 
     static func png(_ image: CGImage) -> Data? { encode(image, type: "public.png") }
@@ -74,16 +75,27 @@ enum ImageOps {
         }
     }
 
-    static func context(width: Int, height: Int) -> CGContext? {
-        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    static func context(width: Int, height: Int, opaque: Bool = false) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: sRGB,
+                  bitmapInfo: (opaque ? CGImageAlphaInfo.noneSkipLast : CGImageAlphaInfo.premultipliedLast).rawValue)
+    }
+
+    /// The same picture in sRGB. iPhones take photos in Display P3, and a reader that passes over the colour profile
+    /// then sees duller colours than were there: no way to judge skin or fabric.
+    static func srgb(_ image: CGImage) -> CGImage {
+        if let name = image.colorSpace?.name, (name as String) == (CGColorSpace.sRGB as String) { return image }
+        guard let ctx = context(width: image.width, height: image.height, opaque: !hasAlpha(image)) else { return image }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return ctx.makeImage() ?? image
     }
 
     /// Draws a picture with transparency onto a flat background (a cut-out on light grey, the way Claude sees it).
     static func flattened(_ image: CGImage, background: RGB = RGB(r: 0.92, g: 0.92, b: 0.91), padding: Double = 0) -> CGImage? {
         let pad = Int(Double(max(image.width, image.height)) * padding)
         let w = image.width + pad * 2, h = image.height + pad * 2
-        guard let ctx = context(width: w, height: h) else { return nil }
+        guard let ctx = context(width: w, height: h, opaque: true) else { return nil }
         ctx.setFillColor(red: background.r, green: background.g, blue: background.b, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.interpolationQuality = .high
@@ -105,7 +117,7 @@ enum ImageOps {
         guard long > maxEdge else { return image }
         let s = Double(maxEdge) / Double(long)
         let w = max(1, Int((Double(image.width) * s).rounded())), h = max(1, Int((Double(image.height) * s).rounded()))
-        guard let ctx = context(width: w, height: h) else { return nil }
+        guard let ctx = context(width: w, height: h, opaque: !hasAlpha(image)) else { return nil }
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         return ctx.makeImage()
@@ -119,8 +131,7 @@ enum ImageOps {
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         let ok: Bool = bytes.withUnsafeMutableBytes { buf in
             guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                                      space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             ctx.interpolationQuality = .medium
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true

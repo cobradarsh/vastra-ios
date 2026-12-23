@@ -31,6 +31,12 @@ enum Estimate {
         return (input * m.input + Double(items) * 260 * m.output) / 1_000_000
     }
 
+    /// How far along something that takes about `expected` seconds is after `seconds`. A guess (nobody knows how long
+    /// the stylist will think): it always moves on and never says finished.
+    static func progress(after seconds: Double, expected: Double) -> Double {
+        0.97 * (1 - exp(-1.9 * max(0, seconds) / max(1, expected)))
+    }
+
     static func dollars(_ v: Double) -> String {
         if v < 0.01 { return "under $0.01" }
         return String(format: "$%.2f", v)

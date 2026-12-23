@@ -38,9 +38,10 @@ enum MainTab: String {
     case mirror, wardrobe, ask, me
 }
 
+/// `zoom`: opened from its own picture, which grows into the screen (iPhone 18 build).
 enum Route: Hashable {
-    case check(UUID)
-    case item(UUID)
+    case check(UUID, zoom: Bool = false)
+    case item(UUID, zoom: Bool = false)
     case ask(UUID)
 }
 
@@ -120,6 +121,7 @@ struct RootView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var router: Router
     @Environment(\.theme) private var t
+    @Namespace private var zoom
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -147,6 +149,11 @@ struct RootView: View {
             .tabItem { Label("Me", systemImage: "person.crop.circle") }
             .tag(MainTab.me)
         }
+        #if IOS27
+        // The bar shrinks out of the way while a page is read, and comes back on the way up.
+        .tabBarMinimizeBehavior(.onScrollDown)
+        #endif
+        .environment(\.zoomSpace, zoom)
         .overlay {
             // A soft fade under the status bar, so content scrolled up does not run into the clock.
             GeometryReader { g in
@@ -190,8 +197,8 @@ struct RouteView: View {
 
     var body: some View {
         switch route {
-        case let .check(id): CheckView(id: id)
-        case let .item(id): ItemView(id: id, start: store.item(id))
+        case let .check(id, zoom): CheckView(id: id).modifier(ZoomedScreen(id: zoom ? id : nil))
+        case let .item(id, zoom): ItemView(id: id, start: store.item(id)).modifier(ZoomedScreen(id: zoom ? id : nil))
         case let .ask(id): AskDetailView(id: id)
         }
     }

@@ -1,9 +1,13 @@
 import Foundation
+import os
 import SwiftUI
 import UIKit
 
 /// Test hooks, off unless Library/Caches/vs-diag exists in the app's container when the app starts.
 /// vastra://_diag/<command>?<args> (or lines in Library/Caches/vs-diag-cmd); results in Library/Caches/vs-diag.log.
+/// Where that folder is out of reach (a phone without a jailbreak), a developer launch with VASTRA_DIAG=1 turns them
+/// on too: the hooks are then given in VASTRA_DIAG_STEPS ("demo?tab=mirror|wait?s=2|open?kind=check"), and the log
+/// also goes to the app's output and the system log.
 /// `demo` shows invented sample data without touching what is saved; nothing here logs the owner's own
 /// pictures, notes or key (counts and kinds only).
 enum Diag {
@@ -11,14 +15,20 @@ enum Diag {
     private static let logURL = Paths.caches.appendingPathComponent("vs-diag.log")
     private static let cmdURL = Paths.caches.appendingPathComponent("vs-diag-cmd")
     private static let q = DispatchQueue(label: "vs.diag")
+    private static var aloud = false
+    private static let system = Logger(subsystem: "com.cobradarsh.vastra", category: "diag")
     private static var timer: Timer?
     /// Demo checks and occasions as they were before `progress` showed them working (put back by `on=0`).
     @MainActor private static var savedChecks: [UUID: MirrorCheck] = [:]
     @MainActor private static var savedAsks: [UUID: AskSession] = [:]
 
     static func setup() {
-        enabled = FileManager.default.fileExists(atPath: Paths.caches.appendingPathComponent("vs-diag").path)
+        let env = ProcessInfo.processInfo.environment
+        aloud = env["VASTRA_DIAG"] == "1"
+        enabled = aloud || FileManager.default.fileExists(atPath: Paths.caches.appendingPathComponent("vs-diag").path)
         guard enabled else { return }
+        // The output may be a pipe whose reader has gone.
+        if aloud { signal(SIGPIPE, SIG_IGN) }
         log("launch \(Bundle.main.version) (\(Bundle.main.build)) ios=\(UIDevice.current.systemVersion) home=\(NSHomeDirectory())")
         // How the app's life goes, to tell a crash from being closed: memory warnings, the end, crash signals.
         let nc = NotificationCenter.default
@@ -36,6 +46,32 @@ enum Diag {
                     if let u = URL(string: "vastra://_diag/" + line) { Task { @MainActor in handle(u) } }
                 }
             }
+        }
+        if aloud, let steps = env["VASTRA_DIAG_STEPS"] { Task { @MainActor in await run(steps) } }
+    }
+
+    /// Hooks handed over at launch, one after the other; "wait?s=2" waits.
+    @MainActor
+    private static func run(_ steps: String) async {
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        for s in steps.split(separator: "|").map({ String($0).trimmed }) where !s.isEmpty {
+            guard let u = URL(string: "vastra://_diag/" + s) else { log("not a step: \(s)"); continue }
+            if u.path == "/wait" {
+                let given = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "s" }?.value
+                try? await Task.sleep(nanoseconds: UInt64((Double(given ?? "") ?? 1) * 1_000_000_000))
+            } else {
+                handle(u)
+            }
+        }
+        log("steps done")
+    }
+
+    @MainActor
+    private static var appState: String {
+        switch UIApplication.shared.applicationState {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        default: return "background"
         }
     }
 
@@ -79,6 +115,11 @@ enum Diag {
     static func log(_ s: String) {
         guard enabled else { return }
         let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
+        if aloud {
+            fputs(line, stdout)
+            fflush(stdout)
+            system.notice("\(s, privacy: .public)")
+        }
         q.async {
             if let h = try? FileHandle(forWritingTo: logURL) {
                 h.seekToEndOfFile()
@@ -163,17 +204,19 @@ enum Diag {
             router.category = Category(rawValue: a["name"] ?? "upper") ?? .upper
             log("category \(router.category.rawValue)")
         case "open":
-            // Opens a check, an occasion or a piece by its position in its list (never by name).
+            // Opens a check, an occasion or a piece by its position in its list (never by name). `zoom=1`: the way a tap
+            // on its picture does.
             let i = Int(a["index"] ?? "0") ?? 0
+            let zoom = a["zoom"] == "1"
             switch a["kind"] ?? "ask" {
             case "check":
                 let list = store.sortedChecks
                 guard list.indices.contains(i) else { log("open: no check at \(i)"); return }
-                router.show(.check(list[i].id))
+                router.show(.check(list[i].id, zoom: zoom))
             case "item":
                 let list = Catalog.sorted(store.data.items)
                 guard list.indices.contains(i) else { log("open: no item at \(i)"); return }
-                router.show(.item(list[i].id))
+                router.show(.item(list[i].id, zoom: zoom))
             default:
                 let list = store.sortedAsks
                 guard list.indices.contains(i) else { log("open: no ask at \(i)"); return }
@@ -251,7 +294,7 @@ enum Diag {
             if cut {
                 store.addItems([], cutouts: (0..<n).compactMap { k in Demo.sampleCut(cat, k) }, category: cat)
             } else {
-                store.addItems(photos, category: cat)
+                store.addItems(photos.map { .file($0) }, category: cat)
             }
             log("addsample \(cat.rawValue) \(n) cut=\(cut)")
         case "tag":
@@ -270,7 +313,7 @@ enum Diag {
         case "runcheck":
             guard store.demo else { log("runcheck: demo data is needed"); return }
             guard let photo = Demo.mirrorPhoto(Demo.outfitA) else { log("runcheck: no photo"); return }
-            let id = store.startCheck(photo: photo, occasion: a["occasion"] ?? "Dinner with friends")
+            let id = store.startCheck(photo: .file(photo), occasion: a["occasion"] ?? "Dinner with friends")
             router.show(.check(id))
             log("runcheck started")
         case "followup":
@@ -287,6 +330,13 @@ enum Diag {
                 store.askFollowUp(list[i].id, text)
             }
             log("followup \(a["kind"] ?? "ask") \(i)")
+        case "stop":
+            // Ends a request the way the Lock Screen's stop button does.
+            let i = Int(a["index"] ?? "0") ?? 0
+            let ids = a["kind"] == "check" ? store.sortedChecks.map { $0.id } : store.sortedAsks.map { $0.id }
+            guard ids.indices.contains(i) else { log("stop: none at \(i)"); return }
+            log("stop \(a["kind"] ?? "ask") \(i) running=\(store.work[ids[i]] != nil)")
+            store.stop(ids[i])
         case "weather":
             // The forecast lookup on its own (the city named here, nothing of the owner's).
             let city = a["city"] ?? "Bengaluru"
@@ -335,6 +385,29 @@ enum Diag {
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
                 .first { $0.isKeyWindow }?.rootViewController?.dismiss(animated: false)
             log("dismiss")
+        case "work":
+            // Work without a request (nothing is sent to Claude, nothing costs): does iOS let the app carry on after it
+            // is left, and is the network still there at the end (a weather lookup, which is free)?
+            let seconds = max(5, Int(a["seconds"] ?? "90") ?? 90)
+            let started = Date()
+            Task {
+                let time = BackgroundTime("vastra.work", shown: .init(title: "Your stylist is on it", subtitle: "A test, no request", expected: Double(seconds)))
+                while Date().timeIntervalSince(started) < Double(seconds), !time.stopped {
+                    log("work \(Int(Date().timeIntervalSince(started))) of \(seconds) s, app \(appState)")
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                }
+                let w = await store.weather.note(city: "Bengaluru", at: Date().addingTimeInterval(3 * 3600))
+                log("work done after \(Int(Date().timeIntervalSince(started))) s, app \(appState), stopped=\(time.stopped) network=\(w != nil)")
+                time.end(ok: !time.stopped)
+            }
+            log("work started, \(seconds) s")
+        case "frames":
+            // How many screen updates the app keeps up with in the next seconds, and the longest gap between two.
+            let seconds = Double(a["s"] ?? "3") ?? 3
+            FrameCount().run(seconds) { log("frames \($0)") }
+            log("frames counting for \(seconds) s, screen \(UIScreen.main.maximumFramesPerSecond) Hz")
+        case "machine":
+            log("machine cores=\(ProcessInfo.processInfo.activeProcessorCount) memory=\(ProcessInfo.processInfo.physicalMemory / 1_048_576) MB roomy=\(Machine.roomy) screen=\(Int(UIScreen.main.nativeBounds.width))x\(Int(UIScreen.main.nativeBounds.height)) @\(Int(UIScreen.main.scale))x footprint=\(footprintMB()) MB")
         case "snapshot":
             snapshot(a["name"] ?? "snap")
         default:
@@ -359,5 +432,38 @@ enum Diag {
         let u = Paths.caches.appendingPathComponent("vs-snap-\(name).png")
         try? img.pngData()?.write(to: u)
         log("snapshot \(u.lastPathComponent) \(Int(key.bounds.width))x\(Int(key.bounds.height)) drew=\(drew)")
+    }
+}
+
+/// Counts the screen updates the app gets to answer (the "frames" hook).
+private final class FrameCount: NSObject {
+    private var link: CADisplayLink?
+    private var first = 0.0, last = 0.0, longest = 0.0
+    private var count = 0, late = 0
+
+    func run(_ seconds: Double, done: @escaping (String) -> Void) {
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
+            l.invalidate()
+            link = nil
+            let took = max(last - first, 0.001)
+            done("\(count) in \(String(format: "%.1f", took)) s = \(Int((Double(count) / took).rounded())) a second, longest gap \(String(format: "%.1f", longest * 1000)) ms, late \(late)")
+        }
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        if last > 0 {
+            let gap = l.timestamp - last
+            count += 1
+            longest = max(longest, gap)
+            // More than one update of a 120 Hz screen missed.
+            if gap > 0.021 { late += 1 }
+        } else {
+            first = l.timestamp
+        }
+        last = l.timestamp
     }
 }

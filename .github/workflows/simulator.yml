@@ -15,18 +15,26 @@ on:
 
 jobs:
   simulator:
+    # Four parts side by side: one after the other they take over twenty minutes.
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [screens, ask, themes, requests]
     runs-on: macos-15-intel
-    timeout-minutes: 50
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Screens and request paths
+      - name: Screens and request paths (${{ matrix.part }})
+        env:
+          VASTRA_PART: ${{ matrix.part }}
         run: bash tools/sim_test.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: simulator
+          name: simulator-${{ matrix.part }}
           path: |
             build-sim/shots
             build-sim/vs-diag.log
