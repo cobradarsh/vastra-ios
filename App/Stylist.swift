@@ -101,7 +101,7 @@ extension Store {
     func runTagging(_ ids: [UUID]) async -> Bool {
         guard let c = client else { return false }
         let task = BackgroundTime("vastra.tag")
-        defer { task.end() }
+        defer { finish(task) }
         let pieces = ids.compactMap { item($0) }
         // A larger picture than the card, made fresh: the cut-out on grey, or the photo.
         var files: [String: Data] = [:]
@@ -200,7 +200,7 @@ extension Store {
 
     func runAsk(_ id: UUID, _ given: BackgroundTime? = nil) async {
         var task = given
-        defer { task?.end(ok: ask(id)?.status == .done) }
+        defer { finish(task, ok: ask(id)?.status == .done) }
         guard progress[id] == nil, let first = ask(id) else { return }
         errors[id] = nil
         guard let c = client else {
@@ -340,7 +340,7 @@ extension Store {
         errors[id] = nil
         guard let c = client else { errors[id] = ClaudeError.noKey.localizedDescription; return }
         let task = time("vastra.followup", for: id, "Your stylist is on it", "Answering your question", seconds: 45)
-        defer { task.end(ok: errors[id] == nil) }
+        defer { finish(task, ok: errors[id] == nil) }
         progress[id] = Progress(started: Date(), stage: .styling)
         defer { progress[id] = nil }
         let sent = await content(a.sent, cacheLast: true)
@@ -394,7 +394,7 @@ extension Store {
             progress[id] = nil
             guard let main = made.main else {
                 updateCheck(id) { $0.status = .failed; $0.error = "That photo could not be read. Try another one." }
-                time?.end(ok: false)
+                finish(time, ok: false)
                 return
             }
             images.write(main, photoFile)
@@ -416,7 +416,7 @@ extension Store {
 
     func runCheck(_ id: UUID, _ given: BackgroundTime? = nil) async {
         var task = given
-        defer { task?.end(ok: check(id)?.status == .done) }
+        defer { finish(task, ok: check(id)?.status == .done) }
         guard progress[id] == nil, let first = check(id) else { return }
         errors[id] = nil
         guard images.exists(first.photoFile) else {
@@ -491,7 +491,7 @@ extension Store {
         errors[id] = nil
         guard let c = client else { errors[id] = ClaudeError.noKey.localizedDescription; return }
         let task = time("vastra.followup", for: id, "Your stylist is on it", "Answering your question", seconds: 30)
-        defer { task.end(ok: errors[id] == nil) }
+        defer { finish(task, ok: errors[id] == nil) }
         progress[id] = Progress(started: Date(), stage: .styling)
         defer { progress[id] = nil }
         let sent = await content(ch.sent, cacheLast: true)

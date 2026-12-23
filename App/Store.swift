@@ -310,7 +310,14 @@ final class Store: ObservableObject {
         }
         adding = []
         addTime = nil
-        time.end(ok: !time.stopped)
+        finish(time, ok: !time.stopped)
+    }
+
+    /// Hands back the time for some work. Away from the screen the answer goes to disk first: iOS may freeze the app at
+    /// once, and later end it without a word.
+    func finish(_ time: BackgroundTime?, ok: Bool = true) {
+        if UIApplication.shared.applicationState != .active { saveNow() }
+        time?.end(ok: ok)
     }
 
     /// Ends the work on an occasion or a mirror check (stopped on the Lock Screen while the app was away).

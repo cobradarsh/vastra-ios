@@ -108,7 +108,7 @@ final class ContinuedTask {
 
     /// Nil when iOS will not have it.
     init?(_ s: BackgroundTime.Shown, stop: @escaping () -> Void) {
-        guard let prefix = Self.prefix, UIApplication.shared.applicationState != .background else { return nil }
+        guard let prefix = ContinuedTask.prefix, UIApplication.shared.applicationState != .background else { return nil }
         // A name of its own for every run: iOS ends an app that registers one twice.
         identifier = prefix + UUID().uuidString.lowercased()
         title = s.title

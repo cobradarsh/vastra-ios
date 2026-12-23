@@ -1,0 +1,43 @@
+# Vastra on the iPhone 18: what is saved (counts only), the keychain, then the screens with the invented demo data
+# (nothing saved is touched), new pieces prepared on this phone, and how steady the screen updates are while scrolling.
+launch
+cmd machine
+cmd state
+cmd secretcheck
+cmd keystate
+shot i00-first 0.5
+cmd demo?tab=mirror
+shot i01-mirror
+cmd open?kind=check&index=0&zoom=1
+shot i02-check 2
+cmd scroll?to=tweaks
+shot i03-tweaks
+cmd back
+cmd tab?name=wardrobe
+cmd category?name=upper
+shot i04-wardrobe
+cmd open?kind=item&index=0&zoom=1
+shot i05-item 2
+cmd back
+cmd tab?name=ask
+shot i06-ask
+cmd open?kind=ask&index=0
+shot i07-looks 2
+cmd frames?s=3
+cmd scroll?to=look1
+sleep 0.6
+cmd scroll?to=look2
+sleep 0.6
+cmd scroll?to=followup
+waitfor 8 frames [0-9]+ in
+cmd scroll?to=look1
+shot i08-look
+cmd back
+cmd tab?name=me
+shot i09-me
+cmd tab?name=wardrobe
+cmd addsample?category=upper&n=6
+waitfor 40 prepared 6 in
+cmd scroll?to=U7
+shot i10-new-pieces 1.5
+cmd state

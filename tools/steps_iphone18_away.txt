@@ -1,0 +1,12 @@
+# Does work carry on after Vastra is left? A minute of it (no request, nothing costs), with Settings in front from the
+# third second on. An app without time of its own is stopped after about half a minute. At the end the network is tried
+# from the background with a weather lookup, which is free.
+launch
+cmd demo?tab=mirror
+cmd work?seconds=50
+sleep 2
+away
+waitfor 75 work done after
+front
+sleep 1
+cmd state
