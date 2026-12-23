@@ -10,6 +10,9 @@ on:
       runner:
         description: Build machine (xcode-27 or macos-latest)
         default: xcode-27
+      parts:
+        description: The simulator parts to run (a JSON list)
+        default: '["screens", "ask", "themes", "requests"]'
   push:
     branches: [main]
     paths:
@@ -70,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [screens, ask, themes, requests]
+        part: ${{ fromJSON(inputs.parts || '["screens", "ask", "themes", "requests"]') }}
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 30
     steps:
