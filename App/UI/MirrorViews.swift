@@ -357,7 +357,7 @@ struct CheckView: View {
                 }
             }
             if let notes = p?.notes, !notes.isEmpty { LiveNotes(text: notes).padding(.top, 2) }
-            Text("Usually 30 to 60 seconds. \(BackgroundTime.leaving)").font(.system(size: 12)).foregroundColor(t.faint)
+            Text("Usually 30 to 60 seconds. \(BackgroundTime.leaving(store.runsOn.contains(c.id)))").font(.system(size: 12)).foregroundColor(t.faint)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .glass(16)

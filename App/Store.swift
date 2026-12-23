@@ -40,6 +40,8 @@ final class Store: ObservableObject {
     /// Pieces whose pictures are being prepared (cut-out, thumbnail).
     @Published var preparing: Set<UUID> = []
     @Published var errors: [UUID: String] = [:]
+    /// The occasions and checks whose work iOS has agreed to let run on after the app is left (iPhone 18 build).
+    @Published var runsOn: Set<UUID> = []
     /// Cataloguing: one request at a time; pieces it failed on wait for "Read again" or the next launch.
     var tagRunning = false
     var tagFailed: Set<UUID> = []

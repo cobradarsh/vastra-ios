@@ -66,7 +66,9 @@ extension Store {
 
     /// Time for a request the owner has just started, on past the moment they leave the app.
     private func time(_ name: String, for id: UUID, _ title: String, _ subtitle: String, seconds: Double) -> BackgroundTime {
-        BackgroundTime(name, shown: .init(title: title, subtitle: subtitle, expected: seconds)) { [weak self] in self?.stop(id) }
+        BackgroundTime(name, shown: .init(title: title, subtitle: subtitle, expected: seconds), runsOn: { [weak self] on in
+            if on { self?.runsOn.insert(id) } else { self?.runsOn.remove(id) }
+        }, stop: { [weak self] in self?.stop(id) })
     }
 
     private func askTime(_ id: UUID) -> BackgroundTime {

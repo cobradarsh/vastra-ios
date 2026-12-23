@@ -310,7 +310,7 @@ struct AskDetailView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header(a).id("top")
                     if a.result == nil, store.progress[a.id] != nil || a.status == .running || a.status == .pending {
-                        AskProgressCard(ask: a, progress: store.progress[a.id])
+                        AskProgressCard(ask: a, progress: store.progress[a.id], runsOn: store.runsOn.contains(a.id))
                     }
                     if a.status == .failed, a.result == nil {
                         ErrorCard(text: a.error.isEmpty ? "Something went wrong." : a.error) { store.retryAsk(a.id) }
@@ -416,6 +416,7 @@ struct AskProgressCard: View {
     @Environment(\.theme) private var t
     let ask: AskSession
     let progress: Progress?
+    let runsOn: Bool
 
     private let steps: [(AskStage, String)] = [
         (.research, "Finding the place"), (.photos, "Looking at photos of it"),
@@ -474,7 +475,7 @@ struct AskProgressCard: View {
                 }
             }
             if let n = progress?.notes, !n.isEmpty { LiveNotes(text: n).padding(.top, 2) }
-            Text("Usually one to two minutes. \(BackgroundTime.leaving)").font(.system(size: 12)).foregroundColor(t.faint)
+            Text("Usually one to two minutes. \(BackgroundTime.leaving(runsOn))").font(.system(size: 12)).foregroundColor(t.faint)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .glass(16)

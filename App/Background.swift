@@ -25,13 +25,9 @@ final class BackgroundTime {
         var expected: Double
     }
 
-    /// What a waiting screen says about leaving.
-    static var leaving: String {
-        #if IOS27
-        return "You can leave the app: it carries on, and the Lock Screen shows how far it is."
-        #else
-        return "You can leave this screen."
-        #endif
+    /// What a waiting screen says about leaving: more only once iOS has agreed to let the work run on.
+    static func leaving(_ runsOn: Bool) -> String {
+        runsOn ? "You can leave the app: it carries on, and the Lock Screen shows how far it is." : "You can leave this screen."
     }
 
     private var id: UIBackgroundTaskIdentifier = .invalid
@@ -41,13 +37,14 @@ final class BackgroundTime {
     private var continued: ContinuedTask?
     #endif
 
-    /// `shown`: only for work the owner has just started, which is the only work iOS lets run on. `stop` is called
-    /// when it has to end while the app is away (stopped on the Lock Screen, or by iOS).
-    init(_ name: String, shown: Shown? = nil, stop: @escaping () -> Void = {}) {
+    /// `shown`: only for work the owner has just started, which is the only work iOS lets run on. `runsOn` is told when
+    /// iOS has agreed to that, and when that is over. `stop` is called when the work has to end while the app is away
+    /// (stopped on the Lock Screen, or by iOS).
+    init(_ name: String, shown: Shown? = nil, runsOn: @escaping (Bool) -> Void = { _ in }, stop: @escaping () -> Void = {}) {
         id = UIApplication.shared.beginBackgroundTask(withName: name) { [self] in handBack() }
         #if IOS27
         if let s = shown {
-            continued = ContinuedTask(s) { [weak self] in
+            continued = ContinuedTask(s, runsOn: runsOn) { [weak self] in
                 self?.stopped = true
                 stop()
             }
@@ -101,19 +98,21 @@ final class ContinuedTask {
     private let expected: Double
     private let started = Date()
     private var least = 0.0
+    private let runsOn: (Bool) -> Void
     private let stop: () -> Void
     private var task: BGContinuedProcessingTask?
     private var beat: Task<Void, Never>?
     private var over = false
 
-    /// Nil when iOS will not have it.
-    init?(_ s: BackgroundTime.Shown, stop: @escaping () -> Void) {
+    /// Nil when iOS will not have it. (It can still say no a moment later; nothing then happens.)
+    init?(_ s: BackgroundTime.Shown, runsOn: @escaping (Bool) -> Void, stop: @escaping () -> Void) {
         guard let prefix = ContinuedTask.prefix, UIApplication.shared.applicationState != .background else { return nil }
         // A name of its own for every run: iOS ends an app that registers one twice.
         identifier = prefix + UUID().uuidString.lowercased()
         title = s.title
         subtitle = s.subtitle
         expected = s.expected
+        self.runsOn = runsOn
         self.stop = stop
         let taken = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
             MainActor.assumeIsolated {
@@ -129,12 +128,12 @@ final class ContinuedTask {
             Diag.log("continued: not permitted")
             return nil
         }
-        do {
-            try BGTaskScheduler.shared.submit(BGContinuedProcessingTaskRequest(identifier: identifier, title: title, subtitle: subtitle))
-            Diag.log("continued: asked")
-        } catch {
-            Diag.log("continued: refused, \(error)")
-            return nil
+        // Apple: not on the main thread. (The older `submit` keeps some refusals to itself.)
+        let name = identifier, line = title, step = subtitle
+        DispatchQueue.global(qos: .userInitiated).async {
+            BGTaskScheduler.shared.submitTaskRequest(BGContinuedProcessingTaskRequest(identifier: name, title: line, subtitle: step)) { error in
+                Diag.log(error.map { "continued: refused, \($0)" } ?? "continued: asked")
+            }
         }
     }
 
@@ -153,6 +152,7 @@ final class ContinuedTask {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+        runsOn(true)
     }
 
     private func move() {
@@ -194,6 +194,7 @@ final class ContinuedTask {
         beat = nil
         guard let t = task else { return }
         task = nil
+        runsOn(false)
         if ok { t.progress.completedUnitCount = t.progress.totalUnitCount }
         t.setTaskCompleted(success: ok)
         Diag.log("continued: completed ok=\(ok) after \(Int(Date().timeIntervalSince(started))) s")
