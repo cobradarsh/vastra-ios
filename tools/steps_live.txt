@@ -2,12 +2,16 @@
 # The wardrobe and profile are the invented demo ones; the venue is a public place. Stops before anything paid when
 # no key is saved in Me within 10 minutes.
 diag state
+diag model
 until 600 keystate length=[1-9]
 diag demo?tab=ask
 diag estimate
 diag live?on=1
 diag runask?text=A%20date%20at%20Bier%20Library%2C%20Koramangala%2C%20tonight%20at%208%20pm&activity=Dinner
 waitfor 30 runask started
+# What the stylist says it is doing, on the screen while it works.
+waitfor 300 title chars=|ask done|ask failed
+snap l00-working 1
 waitfor 600 ask done|ask failed
 diag live?on=0
 diag ask?index=0
