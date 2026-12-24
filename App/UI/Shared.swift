@@ -313,7 +313,7 @@ struct FollowUps<Extra: View>: View {
                     Dots().padding(.top, 6)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(p.written > 0 ? "Writing…" : "Thinking it over…").font(.system(size: 14, weight: .semibold)).foregroundColor(t.text)
-                        LiveNotes(text: p.notes)
+                        LiveNotes(progress: p)
                     }
                 }
                 .glass(14)

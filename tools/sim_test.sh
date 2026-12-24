@@ -162,6 +162,7 @@ diag dismiss
 diag "tab?name=ask"; shot 04-ask-empty
 diag "tab?name=me"; shot 05-me-empty
 diag "scroll?to=claude"; shot 06-me-claude-empty
+diag model
 diag secretcheck
 diag keystate
 diag "scroll?to=profile"
@@ -334,6 +335,7 @@ if part screens; then
 need "machine cores=[0-9]+ memory=[0-9]+ MB" "the machine hook"
 need "state demo=false items=0 " "the empty app"
 need "secretcheck .*stored=true readback=true .*cleared=true key=none" "a key could not be stored and read back"
+need "model claude-opus-5-6" "the model of a new copy"
 need "open check 0" "the check did not open"
 need "open item 0" "the piece did not open"
 fi
@@ -348,6 +350,7 @@ need "tagging asked=2 got=2" "cataloguing new pieces"
 need "ask research found=true" "venue research"
 need "ask photos hits=5 named=4 kept=3" "venue pictures (only those naming the venue)"
 need "ask weather city=set got=true" "the weather for an occasion"
+need "title chars=[0-9]+ after [0-9]+ s" "no title of what the stylist is doing reached the screen"
 need "ask done looks=1 photosUsed=1" "no looks through the request path"
 need "ask followup looks=1" "the occasion follow-up"
 need "check done score=8.3 tweaks=1 swaps=2" "no mirror report through the request path"

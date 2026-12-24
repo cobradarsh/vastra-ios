@@ -4,6 +4,7 @@
 diag state
 diag secretcheck
 diag keystate
+diag model
 diag demo?tab=mirror
 snap p01-mirror
 diag open?kind=check&index=0

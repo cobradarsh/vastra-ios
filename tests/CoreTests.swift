@@ -98,6 +98,48 @@ func strictSchema(_ node: Any, path: String = "$") -> [String] {
     return problems
 }
 
+/// The last field of each entry, for every list of objects in a schema.
+func rowEnds(_ node: JNode) -> [String] {
+    guard case let .obj(fields) = node else { return [] }
+    var out: [String] = []
+    for (name, value) in fields {
+        if name == "items", case let .obj(item) = value {
+            for (key, props) in item where key == "properties" {
+                if case let .obj(list) = props, let last = list.last { out.append(last.0) }
+            }
+        }
+        out += rowEnds(value)
+    }
+    return out
+}
+
+// MARK: The models offered
+
+func testModelChoice() {
+    let ids = ClaudeModel.all.map { $0.id }
+    check(ClaudeModel.default == "claude-opus-5-6" && ids.first == ClaudeModel.default, "the newest Opus is the default and comes first")
+    check(ids == ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"], "the models offered: \(ids)")
+    check(ClaudeModel.named("claude-opus-5-5").name == "Opus 5.5" && ClaudeModel.named("claude-sonnet-5-6").name == "Sonnet 5.6", "an answer keeps its model's name")
+
+    // A saved choice moves on to the model that replaces it, once.
+    let suite = "vastra-core-tests"
+    guard let d = UserDefaults(suiteName: suite) else { check(false, "no defaults to test with"); return }
+    func choice(_ saved: String?, again: String? = nil) -> String? {
+        d.removePersistentDomain(forName: suite)
+        if let s = saved { d.set(s, forKey: "model") }
+        ClaudeModel.renewChoice(in: d, key: "model", done: "done")
+        if let a = again {
+            d.set(a, forKey: "model")
+            ClaudeModel.renewChoice(in: d, key: "model", done: "done")
+        }
+        return d.string(forKey: "model")
+    }
+    check(choice("claude-opus-5-5") == "claude-opus-5-6" && choice("claude-sonnet-5-5") == "claude-sonnet-5-6", "a saved choice moves on")
+    check(choice("claude-haiku-5-5") == "claude-haiku-5-5" && choice("claude-fable-5-2") == "claude-fable-5-2" && choice(nil) == nil, "a choice without a newer version stays")
+    check(choice("claude-opus-5-5", again: "claude-opus-5-5") == "claude-opus-5-5", "going back to the older one sticks")
+    d.removePersistentDomain(forName: suite)
+}
+
 // MARK: Saved data
 
 func testModels() {
@@ -222,6 +264,9 @@ func testJSON() {
     check(before("\"found\"", "\"sources\"", in: Prompts.venueSchema.json), "venue fields keep their order")
     check(before("\"read\"", "\"looks\"", in: Prompts.askSchema.json), "the read comes before the looks")
     check(before("\"tweaks\"", "\"score\"", in: Prompts.mirrorSchema.json), "the score comes after the analysis")
+    // A list can stop after its first entry when the entries end in a long text: each ends in a short field.
+    let ends = [Prompts.venueSchema, Prompts.askSchema, Prompts.mirrorSchema, Prompts.tagSchema].map { rowEnds($0) }
+    check(ends == [["url"], ["hex", "vibe", "role", "item"], ["when", "code", "hex", "hex"], ["season", "hex"]], "the last field of each list entry: \(ends)")
 }
 
 // MARK: Reading answers
@@ -418,15 +463,18 @@ func testPalettes() {
 }
 
 func testEstimate() {
-    let ask = Estimate.ask(items: 15, model: "claude-opus-5-5")
-    let mirror = Estimate.mirror(items: 15, model: "claude-opus-5-5")
-    let tag = Estimate.tagging(items: 6, model: "claude-opus-5-5") / 6
+    let ask = Estimate.ask(items: 15, model: ClaudeModel.default)
+    let mirror = Estimate.mirror(items: 15, model: ClaudeModel.default)
+    let tag = Estimate.tagging(items: 6, model: ClaudeModel.default) / 6
     check(ask > 0.2 && ask < 0.5, "occasion estimate \(ask)")
     check(mirror > 0.1 && mirror < 0.3, "mirror estimate \(mirror)")
     check(tag > 0.003 && tag < 0.012, "cataloguing estimate per piece \(tag)")
     check(Estimate.ask(items: 15, model: "claude-haiku-5-5") < ask / 4, "Haiku is cheaper")
     check(Estimate.dollars(0.004) == "under $0.01" && Estimate.dollars(0.256) == "$0.26", "dollars")
-    check(abs(ClaudeModel.cost(model: "claude-opus-5-5", input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000, searches: 3) - 29.23) < 0.0001, "cost per million")
+    for (id, dollars) in [("claude-opus-5-6", 29.23), ("claude-opus-5-5", 29.23), ("claude-sonnet-5-6", 14.63), ("claude-sonnet-5-5", 14.63)] {
+        let cost = ClaudeModel.cost(model: id, input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000, searches: 3)
+        check(abs(cost - dollars) < 0.0001, "\(id): cost per million \(cost)")
+    }
     check(abs(ClaudeModel.cost(model: "claude-fable-5-2", input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, searches: 0) - 8) < 0.0001, "Fable price")
     check(ClaudeModel.named("nope").id == ClaudeModel.default, "unknown model")
     let bar = [0.0, 10, 50, 100, 200, 1000].map { Estimate.progress(after: $0, expected: 100) }
@@ -498,8 +546,11 @@ func testGather() async {
         if i == 100 { g.take(.search("q")) }
         if i % 20 == 0 { try? await Task.sleep(nanoseconds: 10_000_000) }
     }
+    g.take(.title("Reading the light."))
+    g.take(.title("Checking the hem."))
     try? await Task.sleep(nanoseconds: 400_000_000)
     let got = queue.sync { handed }
+    check(got.last(where: { !$0.title.isEmpty })?.title == "Checking the hem.", "the newest title takes the place of the one before")
     check(got.map { $0.notes.count }.reduce(0, +) == 200 && got.map { $0.written }.reduce(0, +) == 600 && got.flatMap { $0.searches } == ["q"], "nothing of a stream is lost")
     check(got.count >= 1 && got.count <= 12, "401 pieces handed on in \(got.count) goes")
 }
@@ -517,15 +568,15 @@ func testClient() {
     cfg.timeZone = "Asia/Kolkata"
     let c = ClaudeClient(config: cfg)
     let ask = ClaudeAsk(system: "sys", messages: [["role": "user", "content": "hi"]], effort: "medium", schema: Prompts.venueSchema, search: true)
-    let shape = c.firstShape(search: true)
-    check(shape == ClaudeClient.Shape(fallbacks: true, format: true, search: .dynamic), "first try for Opus")
+    let shape = c.firstShape(search: true, live: false)
+    check(shape == ClaudeClient.Shape(fallbacks: true, format: true, search: .dynamic, notes: .off), "first try for Opus")
     let text = c.body(ask, messages: ask.messages, shape: shape, stream: false, container: nil).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     let o = J.object(in: text) ?? [:]
     check(!text.contains("__VASTRA_SCHEMA__") && before("\"found\"", "\"sources\"", in: text), "the ordered schema is in place")
     let fmt = J.dict(J.dict(o["output_config"])["format"])
     check(J.str(fmt["type"]) == "json_schema" && strictSchema(J.dict(fmt["schema"])).isEmpty, "format")
     check(J.str(J.dict(o["output_config"])["effort"]) == "medium" && J.str(o["fallbacks"]) == "default", "effort and fallbacks")
-    check(J.str(J.dict(o["thinking"])["type"]) == "adaptive" && J.str(J.dict(o["thinking"])["display"]) == "summarized", "adaptive thinking with summaries")
+    check(o["thinking"] == nil, "no notes asked for when there is no screen to show them on")
     check(o["temperature"] == nil && o["top_p"] == nil && o["stream"] == nil, "no sampling settings, not streamed")
     let tool = J.dicts(o["tools"]).first ?? [:]
     let place = J.dict(tool["user_location"])
@@ -534,7 +585,32 @@ func testClient() {
     let again = c.body(ask, messages: ask.messages, shape: shape, stream: false, container: nil)
     check(again.flatMap { String(data: $0, encoding: .utf8) } == text, "the same request is the same bytes")
 
-    let plain = ClaudeClient.Shape(fallbacks: false, format: false, search: .none, summaries: false)
+    // Streamed: titles from the 5.6 models, whose summaries come too late to show; summaries from the others.
+    func betas(_ client: ClaudeClient, _ shape: ClaudeClient.Shape?) -> String? {
+        client.request(path: "/v1/messages", method: "POST", shape: shape, timeout: 5).value(forHTTPHeaderField: "anthropic-beta")
+    }
+    func thinking(_ client: ClaudeClient, _ shape: ClaudeClient.Shape) -> [String] {
+        let sent = client.body(ask, messages: ask.messages, shape: shape, stream: true, container: nil)
+        let t = J.dict(sent.flatMap { J.whole(String(data: $0, encoding: .utf8) ?? "") }?["thinking"])
+        return [J.str(t["type"]), J.str(t["display"])]
+    }
+    let shown: [(String, ClaudeClient.Notes, String)] = [
+        ("claude-opus-5-6", .titles, "titles"), ("claude-sonnet-5-6", .titles, "titles"),
+        ("claude-opus-5-5", .summaries, "summarized"), ("claude-fable-5-2", .summaries, "summarized"),
+    ]
+    for (id, notes, display) in shown {
+        var one = cfg
+        one.model = id
+        let client = ClaudeClient(config: one)
+        let live = client.firstShape(search: false, live: true)
+        check(live == ClaudeClient.Shape(fallbacks: true, format: true, search: .none, notes: notes), "\(id): first try for a streamed answer")
+        check(thinking(client, live) == ["adaptive", display], "\(id): thinking \(thinking(client, live))")
+        let both = "server-side-fallback-2026-07-01,thinking-display-titles-2026-12-01"
+        check(betas(client, live) == (notes == .titles ? both : "server-side-fallback-2026-07-01"), "\(id): betas \(betas(client, live) ?? "none")")
+    }
+    check(betas(c, shape) == "server-side-fallback-2026-07-01" && betas(c, nil) == nil, "betas only for what is sent")
+
+    let plain = ClaudeClient.Shape(fallbacks: false, format: false, search: .none, notes: .off)
     let ptext = c.body(ask, messages: ask.messages, shape: plain, stream: true, container: "container_1").flatMap { String(data: $0, encoding: .utf8) } ?? ""
     let po = J.object(in: ptext) ?? [:]
     check(po["tools"] == nil && po["fallbacks"] == nil && po["thinking"] == nil && J.dict(po["output_config"])["format"] == nil, "parts dropped")
@@ -542,14 +618,16 @@ func testClient() {
 
     var haiku = cfg
     haiku.model = "claude-haiku-5-5"
-    check(ClaudeClient(config: haiku).firstShape(search: true) == ClaudeClient.Shape(fallbacks: false, format: true, search: .basic), "first try for Haiku")
-    check(c.firstShape(search: false).search == .none, "no search when not wanted")
+    check(ClaudeClient(config: haiku).firstShape(search: true, live: false) == ClaudeClient.Shape(fallbacks: false, format: true, search: .basic, notes: .off), "first try for Haiku")
+    check(c.firstShape(search: false, live: false).search == .none, "no search when not wanted")
 
-    var s = ClaudeClient.Shape(fallbacks: true, format: true, search: .dynamic)
+    var s = ClaudeClient.Shape(fallbacks: true, format: true, search: .dynamic, notes: .titles)
     if let n = s.next(after: "fallbacks: Extra inputs are not permitted") { s = n } else { check(false, "fallbacks are dropped") }
-    check(!s.fallbacks && s.format && s.summaries, "only fallbacks dropped")
+    check(!s.fallbacks && s.format && s.notes == .titles, "only fallbacks dropped")
+    if let n = s.next(after: "Unexpected value(s) `thinking-display-titles-2026-12-01` for the `anthropic-beta` header") { s = n } else { check(false, "titles are dropped") }
+    check(s.notes == .summaries && s.format, "summaries instead of titles")
     if let n = s.next(after: "thinking.display: Extra inputs are not permitted") { s = n } else { check(false, "summaries are dropped") }
-    check(!s.summaries && s.format, "summaries dropped")
+    check(s.notes == .off && s.format, "then no notes")
     if let n = s.next(after: "output_config.format: structured outputs cannot be combined with citations") { s = n } else { check(false, "format is dropped") }
     check(!s.format && s.search == .dynamic, "format dropped")
     if let n = s.next(after: "tools.0: web search is not enabled for this organization (web_search)") { s = n }
@@ -562,6 +640,21 @@ func testClient() {
                                    ["type": "web_search_tool_result"], ["type": "text", "text": "{\"a\":"], ["type": "text", "text": "1}"]]
     check(ClaudeClient.finalText(blocks) == "{\"a\":1}", "the answer after the searches")
     check(ClaudeClient.finalText([["type": "text", "text": "only"]]) == "only", "an answer without searches")
+    check(ClaudeClient.finalText(blocks, structured: true) == "{\"a\":1}", "a structured answer in two pieces")
+    let begun: [[String: Any]] = [["type": "text", "text": "{\"a\":"], ["type": "text", "text": "{\"a\":2}"], ["type": "text", "text": " "]]
+    check(ClaudeClient.finalText(begun, structured: true) == "{\"a\":2}", "a start that was given up is left out")
+
+    func verdict(_ text: String, _ stop: String, structured: Bool) -> ClaudeError? {
+        var r = ClaudeReply()
+        r.text = text
+        r.stop = stop
+        do { try r.check(structured: structured) } catch { return error as? ClaudeError }
+        return nil
+    }
+    check(verdict("{\"a\":1}", "end_turn", structured: true) == nil && verdict("Yes.", "end_turn", structured: false) == nil, "whole answers pass")
+    check(verdict("{\"a\":", "max_tokens", structured: true) == .cutOff && verdict("{\"a\":", "", structured: true) == .cutOff, "half a structured answer is cut off")
+    check(verdict("Yes, the bla", "max_tokens", structured: false) == nil && verdict(" ", "max_tokens", structured: false) == .cutOff, "half a sentence can still be read")
+    check(verdict("", "end_turn", structured: true) == .badResponse("empty answer (end_turn)"), "an empty answer")
     check(ClaudeClient.message(of: ["error": ["message": "boom"]], code: 500) == "boom" && ClaudeClient.message(of: [:], code: 502) == "HTTP 502", "error messages")
     check(ClaudeError.http(401, "x").localizedDescription.contains("did not accept the key") && ClaudeError.http(400, "Your credit balance is too low").localizedDescription.contains("out of credit"), "errors said plainly")
 
@@ -587,6 +680,11 @@ func testClient() {
     check(events == [.thinking("Warm light."), .search("copper hop"), .text("{\"ok\":"), .text("true}")], "stream events: \(events)")
     check(r.reply.text == "{\"ok\":true}" && r.reply.queries == ["copper hop"] && r.finished, "stream answer")
     check(r.reply.input == 100 && r.reply.cacheRead == 40 && r.reply.output == 321 && r.reply.stop == "end_turn", "stream counts")
+    var t = StreamReader(model: "claude-opus-5-6", titles: true)
+    let titles = ["Reading the light.\\n", "", "Checking the hem.\\n"].compactMap {
+        t.take(line: #"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""# + $0 + #""}}"#)
+    }
+    check(titles == [.title("Reading the light."), .title("Checking the hem.")], "titles, each whole: \(titles)")
     var e = StreamReader(model: "m")
     _ = e.take(line: #"data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#)
     check(e.finished && e.error?.type == "overloaded_error", "an error in the stream")
@@ -663,6 +761,14 @@ func stream(_ c: ClaudeClient, _ ask: ClaudeAsk) async -> (Result<ClaudeReply, C
     }
 }
 
+func notes(_ events: [StreamEvent]) -> [String] {
+    events.compactMap { if case let .thinking(s) = $0 { return s }; return nil }
+}
+
+func titles(_ events: [StreamEvent]) -> [String] {
+    events.compactMap { if case let .title(s) = $0 { return s }; return nil }
+}
+
 func testHTTP(_ base: String) async {
     let pic = picture(448, 448, RGB(hex: "#1C2541")!)
     let items = wardrobe()
@@ -688,8 +794,8 @@ func testHTTP(_ base: String) async {
         let seen = J.object(in: r.text) ?? [:]
         check(J.str(seen["tool"]) == "web_search_20260318" && J.str(seen["city"]) == "Bengaluru" && J.int(seen["maxUses"]) == 5, "search tool sent: \(seen)")
         check(J.str(seen["fallbacks"]) == "default" && J.str(seen["effort"]) == "medium" && J.bool(seen["format"]) == true, "fallbacks, effort and format sent")
-        check(J.bool(seen["stream"]) == false && J.str(seen["thinking"]) == "summarized" && J.str(seen["systemCached"]) == "ephemeral", "thinking summaries, cached system prompt")
-        check(J.str(seen["workspace"]) == "wrkspc_1" && J.str(seen["model"]) == "claude-opus-5-5", "workspace header and model")
+        check(J.bool(seen["stream"]) == false && J.str(seen["thinking"]) == "" && J.str(seen["systemCached"]) == "ephemeral", "no notes, cached system prompt")
+        check(J.str(seen["workspace"]) == "wrkspc_1" && J.str(seen["model"]) == "claude-opus-5-6", "workspace header and model")
     case .failure(let e):
         check(false, "echo: \(e)")
     }
@@ -702,7 +808,7 @@ func testHTTP(_ base: String) async {
     }
 
     // The parts some accounts cannot take are dropped one at a time.
-    for scenario in ["nofallback", "nosummaries", "noformat", "nosearch", "busy", "search"] {
+    for scenario in ["nofallback", "noformat", "nosearch", "busy", "search", "restart"] {
         switch await send(client(base, scenario), research()) {
         case .success(let r):
             check(Answers.venue(r.text)?.name == "The Copper Hop", "\(scenario): venue read from \(r.text.prefix(80))")
@@ -715,6 +821,17 @@ func testHTTP(_ base: String) async {
         check(Answers.venue(r.text)?.found == true && r.queries == ["copper hop indiranagar"] && r.searches == 2, "a paused search carries on: \(r.queries) \(r.searches)")
     case .failure(let e):
         check(false, "pause: \(e)")
+    }
+    // An answer that does not fit its format is asked for once more; its cost still counts.
+    switch await send(client(base, "misfit"), research()) {
+    case .success(let r): check(Answers.venue(r.text)?.found == true && r.output == 1000 && r.input == 2000, "a misfit is asked again, both paid: \(r.input) \(r.output)")
+    case .failure(let e): check(false, "misfit: \(e)")
+    }
+    for (scenario, expected) in [("misfits", ClaudeError.misfit), ("cutoff", ClaudeError.cutOff)] {
+        switch await send(client(base, scenario), research()) {
+        case .success: check(false, "\(scenario) must not pass")
+        case .failure(let e): check(e == expected, "\(scenario): \(e)")
+        }
     }
     switch await send(client(base, "refuse"), research()) {
     case .success: check(false, "a refusal must not pass")
@@ -739,7 +856,8 @@ func testHTTP(_ base: String) async {
         check(a?.looks.first?.codes == ["U1", "L1", "F1", "A1"] && a?.photosUsed == ["V1"], "looks read: \(String(describing: a?.looks.map { $0.codes })) used=\(String(describing: a?.photosUsed))")
         check(a?.palette.map { $0.hex } == ["#1F2A44", "#B5AB98"], "palette fixed: \(String(describing: a?.palette))")
         check(r.input == 1200 && r.cacheRead == 300 && r.output == 640 && r.stop == "end_turn", "stream counts: \(r.input) \(r.cacheRead) \(r.output) \(r.stop)")
-        check(events.filter { if case .thinking = $0 { return true }; return false }.count == 2 && events.contains { if case .text = $0 { return true }; return false }, "notes and text streamed: \(events.count)")
+        check(titles(events) == ["Reading the light in the photos.", "Weighing the navy against the room."] && notes(events).isEmpty, "titles streamed: \(titles(events))")
+        check(events.contains { if case .text = $0 { return true }; return false }, "text streamed: \(events.count)")
     case .failure(let e):
         check(false, "styling: \(e)")
     }
@@ -748,8 +866,16 @@ func testHTTP(_ base: String) async {
         let seen = J.object(in: r.text) ?? [:]
         check(J.int(seen["images"]) == 7 && J.bool(seen["jpeg"]) == true && J.int(seen["labels"]) == 4, "pictures sent, each piece labelled: \(seen)")
         check(J.str(seen["lastCached"]) == "ephemeral" && J.str(seen["tool"]) == "none" && J.bool(seen["stream"]) == true && J.str(seen["effort"]) == "high", "styling request shape: \(seen)")
+        check(J.str(seen["thinking"]) == "titles" && J.str(seen["betas"]) == "server-side-fallback-2026-07-01,thinking-display-titles-2026-12-01", "titles asked for, both betas sent: \(seen)")
     case .failure(let e):
         check(false, "styling echo: \(e)")
+    }
+    // The model before: summaries, as they come in time to be shown.
+    let (older, olderEvents) = await stream(client(base, "ok", model: "claude-opus-5-5"), ask)
+    if case .success(let r) = older {
+        check(r.model == "claude-opus-5-5" && notes(olderEvents) == ["Looking at the light first. ", "Now the fit."] && titles(olderEvents).isEmpty, "Opus 5.5: summaries streamed: \(notes(olderEvents))")
+    } else {
+        check(false, "styling with Opus 5.5: \(older)")
     }
     switch await stream(client(base, "streamerror"), ask).0 {
     case .success(let r): check(Answers.ask(r.text, items: items, photoLabels: []) != nil, "an overloaded stream is tried again")
@@ -759,9 +885,29 @@ func testHTTP(_ base: String) async {
     case .success: check(false, "a streamed refusal must not pass")
     case .failure(let e): check(e == .refused, "streamed refusal: \(e)")
     }
-    switch await stream(client(base, "nosummaries"), ask).0 {
-    case .success(let r): check(!r.text.isEmpty, "summaries dropped in a stream")
-    case .failure(let e): check(false, "nosummaries stream: \(e)")
+    // Without titles, summaries; without those, no notes. The answer comes all the same.
+    let without: [(String, [String])] = [("notitles", ["Looking at the light first. ", "Now the fit."]), ("nosummaries", [])]
+    for (scenario, expected) in without {
+        let (result, seen) = await stream(client(base, scenario), ask)
+        if case .success(let r) = result {
+            check(Answers.ask(r.text, items: items, photoLabels: []) != nil && notes(seen) == expected && titles(seen).isEmpty, "\(scenario): \(notes(seen))")
+        } else {
+            check(false, "\(scenario): \(result)")
+        }
+    }
+    switch await stream(client(base, "restart"), ask).0 {
+    case .success(let r): check(Answers.ask(r.text, items: items, photoLabels: [])?.looks.count == 1, "a start that was given up in a stream")
+    case .failure(let e): check(false, "restart stream: \(e)")
+    }
+    switch await stream(client(base, "misfit"), ask).0 {
+    case .success(let r): check(Answers.ask(r.text, items: items, photoLabels: []) != nil && r.output == 1280 && r.input == 2400, "a streamed misfit is asked again, both paid: \(r.input) \(r.output)")
+    case .failure(let e): check(false, "misfit stream: \(e)")
+    }
+    for (scenario, expected) in [("misfits", ClaudeError.misfit), ("cutoff", ClaudeError.cutOff)] {
+        switch await stream(client(base, scenario), ask).0 {
+        case .success: check(false, "a streamed \(scenario) must not pass")
+        case .failure(let e): check(e == expected, "streamed \(scenario): \(e)")
+        }
     }
 
     // A mirror check, streamed, then a follow-up in plain text.
@@ -842,6 +988,7 @@ func testHTTP(_ base: String) async {
 struct CoreTests {
     static func main() async {
         let args = CommandLine.arguments
+        testModelChoice()
         testModels()
         testCatalog()
         testJSON()

@@ -30,16 +30,29 @@ struct ClaudeModel: Equatable, Identifiable {
     var input: Double
     var output: Double
     var cacheRead: Double
+    /// The summary of its thinking only comes once the thinking is over, so short titles are shown while it works.
+    var titles = false
 
     static let all = [
-        ClaudeModel(id: "claude-opus-5-5", name: "Opus 5.5", note: "The sharpest eye. Recommended", input: 4, output: 20, cacheRead: 0.2),
+        ClaudeModel(id: "claude-opus-5-6", name: "Opus 5.6", note: "The sharpest eye. Recommended", input: 4, output: 20, cacheRead: 0.2, titles: true),
         ClaudeModel(id: "claude-fable-5-2", name: "Fable 5.2", note: "Most capable, about twice the cost", input: 8, output: 40, cacheRead: 0.2),
-        ClaudeModel(id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "Quicker, half the cost", input: 2, output: 10, cacheRead: 0.1),
+        ClaudeModel(id: "claude-sonnet-5-6", name: "Sonnet 5.6", note: "Quicker, half the cost", input: 2, output: 10, cacheRead: 0.1, titles: true),
         ClaudeModel(id: "claude-haiku-5-5", name: "Haiku 5.5", note: "Fastest and cheapest, plainer advice", input: 0.1, output: 0.5, cacheRead: 0.01),
+        // The ones the 5.6 models replace. They also answer in place of a 5.6 model that declined, so their prices are needed.
+        ClaudeModel(id: "claude-opus-5-5", name: "Opus 5.5", note: "The one before Opus 5.6", input: 4, output: 20, cacheRead: 0.2),
+        ClaudeModel(id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "The one before Sonnet 5.6", input: 2, output: 10, cacheRead: 0.1),
     ]
-    static let `default` = "claude-opus-5-5"
+    static let `default` = "claude-opus-5-6"
+    static let replacedBy = ["claude-opus-5-5": "claude-opus-5-6", "claude-sonnet-5-5": "claude-sonnet-5-6"]
 
     static func named(_ id: String) -> ClaudeModel { all.first { $0.id == id } ?? all[0] }
+
+    /// Moves a saved choice on to the model that replaces it, once: after that the older one can be chosen again.
+    static func renewChoice(in d: UserDefaults, key: String, done: String) {
+        guard !d.bool(forKey: done) else { return }
+        if let saved = d.string(forKey: key), let newer = replacedBy[saved] { d.set(newer, forKey: key) }
+        d.set(true, forKey: done)
+    }
 
     /// A rough cost in US dollars (cache writes at 1.25 times the input price, web searches at one cent each).
     static func cost(model: String, input: Int, output: Int, cacheRead: Int, cacheWrite: Int, searches: Int) -> Double {
@@ -66,6 +79,7 @@ enum ClaudeError: Error, LocalizedError, Equatable {
     case http(Int, String)
     case refused
     case cutOff
+    case misfit
     case badResponse(String)
     case network(String)
 
@@ -90,6 +104,8 @@ enum ClaudeError: Error, LocalizedError, Equatable {
             return "The stylist declined this one. Try a different photo or wording."
         case .cutOff:
             return "The answer was cut off before it finished. Try again."
+        case .misfit:
+            return "The stylist's answer did not come out right. Try again."
         case let .badResponse(m):
             return "Unexpected answer from Claude: \(m)"
         case let .network(m):
@@ -113,12 +129,31 @@ struct ClaudeReply {
     var cost: Double {
         ClaudeModel.cost(model: model, input: input, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite, searches: searches)
     }
+
+    /// Adds the counts of an answer that was thrown away but is paid for.
+    mutating func addCounts(of other: ClaudeReply) {
+        input += other.input
+        output += other.output
+        cacheRead += other.cacheRead
+        cacheWrite += other.cacheWrite
+        searches += other.searches
+    }
+
+    /// Throws when there is no answer, or only the start of a structured one (half of it cannot be read).
+    func check(structured: Bool) throws {
+        let empty = text.trimmed.isEmpty
+        // No stop reason: the stream ended early.
+        if empty || structured, ["max_tokens", "model_context_window_exceeded", ""].contains(stop) { throw ClaudeError.cutOff }
+        if empty { throw ClaudeError.badResponse("empty answer (\(stop))") }
+    }
 }
 
 /// Something to show while an answer is on its way.
 enum StreamEvent: Equatable {
     /// A piece of the stylist's (summarised) thinking.
     case thinking(String)
+    /// What the stylist is working on now, as a short line. It takes the place of the one before.
+    case title(String)
     /// A piece of the answer itself.
     case text(String)
     /// A web search started, with what it looks for.
@@ -130,6 +165,8 @@ enum StreamEvent: Equatable {
 final class StreamGather: @unchecked Sendable {
     struct Pieces: Equatable {
         var notes = ""
+        /// The newest title, when one came.
+        var title = ""
         /// Characters of the answer.
         var written = 0
         var searches: [String] = []
@@ -153,6 +190,7 @@ final class StreamGather: @unchecked Sendable {
         lock.lock()
         switch ev {
         case let .thinking(s): held.notes += s
+        case let .title(s): held.title = s
         case let .text(s): held.written += s.count
         case let .search(q): held.searches.append(q)
         }
@@ -195,6 +233,9 @@ struct ClaudeClient {
 
     static let apiVersion = "2026-10-21"
     static let fallbackBeta = "server-side-fallback-2026-07-01"
+    static let titlesBeta = "thinking-display-titles-2026-12-01"
+    /// The stop reason (new with the 5.6 models, rare) of an answer that does not fit its JSON schema.
+    static let misfitStop = "schema_enforcement_failed"
     private static let schemaMark = "__VASTRA_SCHEMA__"
 
     /// How the key travels. The documented way is the Authorization header; x-api-key still works for older kinds
@@ -203,19 +244,25 @@ struct ClaudeClient {
 
     enum Search: Equatable { case dynamic, basic, none }
 
+    /// What to show of the stylist's thinking while it works.
+    enum Notes: Equatable { case titles, summaries, off }
+
     /// The parts of a request that are dropped one at a time when the API says it cannot take them.
     struct Shape: Equatable {
         var fallbacks: Bool
         var format: Bool
         var search: Search
-        var summaries = true
+        var notes: Notes
 
         /// The next thing to try after a 400 with this message, or nil when the message is about something else.
         func next(after message: String) -> Shape? {
             let m = message.lowercased()
             var s = self
             if fallbacks, m.contains("fallback") { s.fallbacks = false; return s }
-            if summaries, m.contains("display") || m.contains("thinking") { s.summaries = false; return s }
+            if notes != .off, m.contains("display") || m.contains("thinking") {
+                s.notes = notes == .titles ? .summaries : .off
+                return s
+            }
             if format, m.contains("output_config") || m.contains("format") || m.contains("citation") || m.contains("schema") || m.contains("structured") || m.contains("grammar") {
                 s.format = false
                 return s
@@ -228,10 +275,12 @@ struct ClaudeClient {
         }
     }
 
-    func firstShape(search wanted: Bool) -> Shape {
+    /// `live`: the answer is streamed, so there is a screen to show the stylist's notes on while it works.
+    func firstShape(search wanted: Bool, live: Bool) -> Shape {
         let haiku = config.model.contains("haiku")
+        let notes: Notes = ClaudeModel.named(config.model).titles ? .titles : .summaries
         // Server-side fallbacks do not exist for Haiku; the newer web search tool wants Sonnet class models or up.
-        return Shape(fallbacks: !haiku, format: true, search: !wanted ? .none : (haiku ? .basic : .dynamic))
+        return Shape(fallbacks: !haiku, format: true, search: !wanted ? .none : (haiku ? .basic : .dynamic), notes: live ? notes : .off)
     }
 
     func body(_ ask: ClaudeAsk, messages: [[String: Any]], shape: Shape, stream: Bool, container: String?) -> Data? {
@@ -246,8 +295,9 @@ struct ClaudeClient {
             "output_config": output,
             "messages": messages,
         ]
-        if shape.summaries {
-            body["thinking"] = ["type": "adaptive", "display": "summarized"]
+        // Without this the model thinks all the same (always on, or on by default), and nothing of it is sent.
+        if shape.notes != .off {
+            body["thinking"] = ["type": "adaptive", "display": shape.notes == .titles ? "titles" : "summarized"]
         }
         if stream { body["stream"] = true }
         if shape.search != .none {
@@ -278,7 +328,10 @@ struct ClaudeClient {
             req.setValue("Bearer " + config.key, forHTTPHeaderField: "Authorization")
         }
         if !config.workspace.trimmed.isEmpty { req.setValue(config.workspace.trimmed, forHTTPHeaderField: "anthropic-workspace-id") }
-        if shape?.fallbacks == true { req.setValue(Self.fallbackBeta, forHTTPHeaderField: "anthropic-beta") }
+        var betas: [String] = []
+        if shape?.fallbacks == true { betas.append(Self.fallbackBeta) }
+        if shape?.notes == .titles { betas.append(Self.titlesBeta) }
+        if !betas.isEmpty { req.setValue(betas.joined(separator: ","), forHTTPHeaderField: "anthropic-beta") }
         return req
     }
 
@@ -304,18 +357,24 @@ struct ClaudeClient {
         return m.isEmpty ? "HTTP \(code)" : m
     }
 
+    struct Block {
+        var type: String
+        var text: String
+    }
+
+    static func finalText(_ content: [[String: Any]], structured: Bool = false) -> String {
+        answer(in: content.map { Block(type: $0["type"] as? String ?? "", text: $0["text"] as? String ?? "") }, structured: structured)
+    }
+
     /// The answer's text: what was written after the last tool block (searching leaves notes before it).
-    static func finalText(_ content: [[String: Any]]) -> String {
-        var lastTool = -1
-        for (i, block) in content.enumerated() {
-            let type = block["type"] as? String ?? ""
-            if type.hasSuffix("tool_result") || type.hasSuffix("tool_use") { lastTool = i }
-        }
-        func texts(_ blocks: ArraySlice<[String: Any]>) -> String {
-            blocks.filter { ($0["type"] as? String) == "text" }.compactMap { $0["text"] as? String }.joined()
-        }
-        let tail = texts(content[(lastTool + 1)...])
-        return tail.trimmed.isEmpty ? texts(content[...]) : tail
+    static func answer(in blocks: [Block], structured: Bool) -> String {
+        let lastTool = blocks.lastIndex { $0.type.hasSuffix("tool_result") || $0.type.hasSuffix("tool_use") } ?? -1
+        let after = blocks[(lastTool + 1)...].filter { $0.type == "text" }.map { $0.text }
+        // A structured answer is whole in its last block: one before it can hold a start that was given up. Pieces
+        // that only make an answer together are joined.
+        if structured, let last = after.last(where: { !$0.trimmed.isEmpty }), J.whole(last) != nil { return last }
+        let tail = after.joined()
+        return tail.trimmed.isEmpty ? blocks.filter { $0.type == "text" }.map { $0.text }.joined() : tail
     }
 
     /// Adds one response's token counts to a reply.
@@ -346,11 +405,11 @@ struct ClaudeClient {
     func send(_ ask: ClaudeAsk) async throws -> ClaudeReply {
         guard !config.key.isEmpty else { throw ClaudeError.noKey }
         let started = Date()
-        var shape = firstShape(search: ask.search)
+        var shape = firstShape(search: ask.search, live: false)
         var messages = ask.messages
         var container: String?
         var reply = ClaudeReply(model: config.model)
-        var pauses = 0, busy = 0, flips = 0, drops = 0
+        var pauses = 0, busy = 0, flips = 0, drops = 0, misfits = 0
         while true {
             var req = request(path: "/v1/messages", method: "POST", shape: shape, timeout: 300)
             guard let data = body(ask, messages: messages, shape: shape, stream: false, container: container) else {
@@ -368,6 +427,15 @@ struct ClaudeClient {
                     if !q.isEmpty { reply.queries.append(q) }
                 }
                 if stop == "refusal" { throw ClaudeError.refused }
+                if stop == Self.misfitStop {
+                    // Not in its format: useless, though paid for (its counts stay). Asked once more, from the start.
+                    misfits += 1
+                    if misfits > 1 { throw ClaudeError.misfit }
+                    messages = ask.messages
+                    container = nil
+                    reply.queries = []
+                    continue
+                }
                 if stop == "pause_turn", pauses < 5 {
                     // The server's search loop paused: hand its turn back unchanged and it carries on.
                     pauses += 1
@@ -376,9 +444,9 @@ struct ClaudeClient {
                     continue
                 }
                 reply.stop = stop
-                reply.text = Self.finalText(blocks)
+                reply.text = Self.finalText(blocks, structured: ask.schema != nil)
                 reply.seconds = Date().timeIntervalSince(started)
-                if reply.text.trimmed.isEmpty { throw stop == "max_tokens" ? ClaudeError.cutOff : ClaudeError.badResponse("empty answer (\(stop))") }
+                try reply.check(structured: ask.schema != nil)
                 return reply
             }
             let message = Self.message(of: json, code: code)
@@ -390,6 +458,10 @@ struct ClaudeClient {
             if code == 400, drops < 5, let next = shape.next(after: message) {
                 drops += 1
                 shape = next
+                // A turn that was handed back belongs to the request it came from: a changed one starts again.
+                messages = ask.messages
+                container = nil
+                reply.queries = []
                 continue
             }
             if [408, 409, 429, 500, 502, 503, 504, 529].contains(code), busy < 2 {
@@ -409,8 +481,9 @@ struct ClaudeClient {
     func stream(_ ask: ClaudeAsk, onEvent: @escaping (StreamEvent) -> Void) async throws -> ClaudeReply {
         guard !config.key.isEmpty else { throw ClaudeError.noKey }
         let started = Date()
-        var shape = firstShape(search: false)
+        var shape = firstShape(search: false, live: true)
         var busy = 0, flips = 0, drops = 0
+        var useless: ClaudeReply?
         while true {
             var req = request(path: "/v1/messages", method: "POST", shape: shape, timeout: 150)
             req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -452,7 +525,7 @@ struct ClaudeClient {
                 if flips > 0, code == 401 || code == 403 { Self.useKeyHeader.toggle() }
                 throw ClaudeError.http(code, message)
             }
-            var acc = StreamReader(model: config.model)
+            var acc = StreamReader(model: config.model, titles: shape.notes == .titles)
             do {
                 for try await line in bytes.lines {
                     if let ev = acc.take(line: line) { onEvent(ev) }
@@ -472,11 +545,17 @@ struct ClaudeClient {
                 throw ClaudeError.http(err.type.contains("overloaded") ? 529 : 500, err.message)
             }
             var reply = acc.reply
-            reply.seconds = Date().timeIntervalSince(started)
             if reply.stop == "refusal" { throw ClaudeError.refused }
-            if reply.text.trimmed.isEmpty {
-                throw reply.stop == "max_tokens" ? ClaudeError.cutOff : ClaudeError.badResponse("empty answer (\(reply.stop))")
+            if reply.stop == Self.misfitStop {
+                // Not in its format: useless, though paid for. Asked once more.
+                if useless != nil { throw ClaudeError.misfit }
+                useless = reply
+                continue
             }
+            reply.text = acc.answer(structured: ask.schema != nil)
+            reply.seconds = Date().timeIntervalSince(started)
+            if let u = useless { reply.addCounts(of: u) }
+            try reply.check(structured: ask.schema != nil)
             return reply
         }
     }
@@ -509,24 +588,22 @@ struct StreamReader {
     private var texts: [Int: String] = [:]
     private var inputs: [Int: String] = [:]
     private var order: [Int] = []
+    /// The thinking comes as titles, each one whole in its own event.
+    private let titles: Bool
     var reply: ClaudeReply
     var error: StreamError?
     var finished = false
 
-    init(model: String) {
+    init(model: String, titles: Bool = false) {
         reply = ClaudeReply(model: model)
+        self.titles = titles
     }
 
-    /// The answer so far: the text written after the last tool block.
-    var text: String {
-        var lastTool = -1
-        for (n, i) in order.enumerated() {
-            let t = types[i] ?? ""
-            if t.hasSuffix("tool_result") || t.hasSuffix("tool_use") { lastTool = n }
-        }
-        let after = order.dropFirst(lastTool + 1).filter { types[$0] == "text" }.compactMap { texts[$0] }.joined()
-        if !after.trimmed.isEmpty { return after }
-        return order.filter { types[$0] == "text" }.compactMap { texts[$0] }.joined()
+    /// The answer so far.
+    var text: String { answer(structured: false) }
+
+    func answer(structured: Bool) -> String {
+        ClaudeClient.answer(in: order.map { ClaudeClient.Block(type: types[$0] ?? "", text: texts[$0] ?? "") }, structured: structured)
     }
 
     mutating func take(line: String) -> StreamEvent? {
@@ -564,6 +641,7 @@ struct StreamReader {
                 return s.isEmpty ? nil : .text(s)
             case "thinking_delta":
                 let s = d["thinking"] as? String ?? ""
+                if titles { return s.trimmed.isEmpty ? nil : .title(s.trimmed) }
                 return s.isEmpty ? nil : .thinking(s)
             case "input_json_delta":
                 inputs[i, default: ""] += d["partial_json"] as? String ?? ""

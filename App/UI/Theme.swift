@@ -677,14 +677,15 @@ struct ToastView: View {
     }
 }
 
-/// A line of thought from the stylist as it works, fading in.
+/// What the stylist is doing as it works: the newest title, which fades into the next one, or the end of its notes.
 struct LiveNotes: View {
     @Environment(\.theme) private var t
-    let text: String
+    let progress: Progress
 
-    /// The last sentence or two, tidied (the summaries come in pieces).
+    /// The title, or the last sentence or two of the notes, tidied (the summaries come in pieces).
     private var shown: String {
-        let flat = text.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "  ", with: " ").trimmed
+        if !progress.title.isEmpty { return progress.title }
+        let flat = progress.notes.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "  ", with: " ").trimmed
         guard flat.count > 220 else { return flat }
         let tail = String(flat.suffix(220))
         if let dot = tail.firstIndex(where: { $0 == "." || $0 == "!" || $0 == "?" }), tail.distance(from: tail.startIndex, to: dot) < 110 {
@@ -700,6 +701,7 @@ struct LiveNotes: View {
                 .foregroundColor(t.sub)
                 .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(progress.title.isEmpty ? .identity : .opacity)
                 .animation(.easeInOut(duration: 0.25), value: shown)
         }
     }
