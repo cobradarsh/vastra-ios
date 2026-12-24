@@ -62,6 +62,7 @@ enum Prompts {
     """
 
     // MARK: Schemas (ordered: the answer is written in this order)
+    // Each entry of a list ends with a short field: after a long text at the end of the first one, a list can stop there.
 
     enum S {
         static let string: JNode = .obj([("type", .str("string"))])
@@ -90,15 +91,16 @@ enum Prompts {
     ])
 
     static let look = S.object([
-        ("title", S.string), ("vibe", S.string),
-        ("items", S.list(S.object([("code", S.string), ("role", S.string), ("how", S.string)]))),
+        ("title", S.string),
+        ("items", S.list(S.object([("code", S.string), ("how", S.string), ("role", S.string)]))),
         ("why", S.string), ("colorStory", S.string), ("styling", S.strings), ("grooming", S.string), ("fitCheck", S.string),
+        ("vibe", S.string),
     ])
 
     static let askSchema = S.object([
         ("read", S.string), ("photosUsed", S.strings), ("dressCode", S.string), ("palette", S.list(S.color)),
         ("looks", S.list(look)), ("avoid", S.strings),
-        ("buy", S.list(S.object([("item", S.string), ("why", S.string)]))), ("activityNote", S.string),
+        ("buy", S.list(S.object([("why", S.string), ("item", S.string)]))), ("activityNote", S.string),
     ])
 
     static let mirrorSchema = S.object([
@@ -114,7 +116,7 @@ enum Prompts {
             ("area", S.oneOf(["fit", "colour", "proportion", "layering", "footwear", "accessories", "grooming", "fabric"])),
             ("impact", S.oneOf(["high", "medium", "low"])), ("when", S.oneOf(["now", "tailor", "next time"])),
         ]))),
-        ("swaps", S.list(S.object([("replace", S.string), ("code", S.string), ("with", S.string), ("why", S.string)]))),
+        ("swaps", S.list(S.object([("replace", S.string), ("with", S.string), ("why", S.string), ("code", S.string)]))),
         ("bestColors", S.list(S.color)), ("avoidColors", S.list(S.color)), ("grooming", S.strings),
         ("finishingTouch", S.string), ("photoNote", S.string), ("headline", S.string), ("score", S.number),
         ("summary", S.string),
@@ -124,7 +126,7 @@ enum Prompts {
         ("items", S.list(S.object([
             ("index", S.integer), ("name", S.string), ("kind", S.string), ("colors", S.list(S.color)),
             ("pattern", S.string), ("fabric", S.string), ("fit", S.string), ("formality", S.integer),
-            ("warmth", S.integer), ("season", S.string), ("notes", S.string),
+            ("warmth", S.integer), ("notes", S.string), ("season", S.string),
         ]))),
     ])
 
@@ -311,14 +313,14 @@ enum Prompts {
         - photosUsed: the labels of the venue photos that really show this venue (e.g. ["V1", "V3"]).
         - dressCode: the level to hit, in a few words (e.g. "Smart casual, one notch up").
         - palette: 3 to 5 colours that suit both the room and their colouring (name and #RRGGBB).
-        - looks: each with title (2 to 4 words), vibe (one line), items (each with code, role such as "shirt", \
-        "trousers", "shoes" or "watch", and how: how to wear it, e.g. "tucked, sleeves rolled twice, top button \
-        open"), why (why it works for the venue, the light, their colouring and their shape, in 2 sentences), \
-        colorStory (how the colours work together and with the room), styling (2 to 4 specific finishing \
-        instructions), grooming (one line, or ""), fitCheck (what to check in the mirror before leaving).
+        - looks: each with title (2 to 4 words), items (each with code, how: how to wear it, e.g. "tucked, sleeves \
+        rolled twice, top button open", and role such as "shirt", "trousers", "shoes" or "watch"), why (why it works \
+        for the venue, the light, their colouring and their shape, in 2 sentences), colorStory (how the colours work \
+        together and with the room), styling (2 to 4 specific finishing instructions), grooming (one line, or ""), \
+        fitCheck (what to check in the mirror before leaving) and vibe (the mood of the look in one short line).
         - avoid: 2 to 4 things not to wear here, each with the reason in a few words.
-        - buy: up to 3 pieces worth buying that would make occasions like this easier (item and why), only if the \
-        wardrobe really lacks them; otherwise empty.
+        - buy: up to 3 pieces worth buying that would make occasions like this easier (why, and item: the piece \
+        itself in a few words), only if the wardrobe really lacks them; otherwise empty.
         - activityNote: how the activity changes the choices, in one or two sentences, or "" if there is none.
         Use only codes from the catalogue. Every look needs an upper, a lower (unless the upper is full-length) and \
         footwear when the wardrobe has them.
@@ -414,9 +416,9 @@ enum Prompts {
         colouring), area (fit, colour, proportion, layering, footwear, accessories, grooming or fabric), impact (high, \
         medium or low) and when (now: can be fixed before leaving; tailor: needs an alteration; next time: needs \
         another piece or a purchase).
-        - swaps: pieces worth changing: replace (what they are wearing, in plain words), code (the code of the \
-        better piece in the wardrobe, or "" if none of theirs fits), with (the replacement in plain words; when code \
-        is "", what to buy), why. Empty if nothing should change.
+        - swaps: pieces worth changing: replace (what they are wearing, in plain words), with (the replacement in \
+        plain words: a better piece from the wardrobe, or what to buy if none of theirs fits), why, and code (the \
+        replacement's code in the wardrobe, or "" if it has to be bought). Empty if nothing should change.
         - bestColors: 4 to 6 colours that flatter their colouring most (name and #RRGGBB).
         - avoidColors: 2 to 4 colours to keep away from the face (name and #RRGGBB).
         - grooming: 0 to 3 notes on hair, beard, skin finish or nails, only where it changes the look.
@@ -460,8 +462,8 @@ enum Prompts {
         (1 to 3 main colours, main first, with name and #RRGGBB), pattern (solid, stripes, checks, print, texture...), \
         fabric (best guess, e.g. "cotton oxford"), fit (slim, regular, relaxed or oversized; "" for accessories and \
         shoes), formality (1 lounge, 2 casual, 3 smart casual, 4 formal, 5 black tie or festive), warmth (1 light, \
-        2 mid-weight, 3 warm), season (e.g. "all year", "summer", "monsoon", "winter") and notes (one line: what it \
-        pairs with and anything notable, e.g. "button-down collar, slight sheen, short placket"). If a picture shows \
+        2 mid-weight, 3 warm), notes (one line: what it pairs with and anything notable, e.g. "button-down collar, \
+        slight sheen, short placket") and season (e.g. "all year", "summer", "monsoon", "winter"). If a picture shows \
         more than one piece, describe the most prominent one and say so in notes.
         """))
         return merged(blocks)

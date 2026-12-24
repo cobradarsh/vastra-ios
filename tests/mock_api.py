@@ -8,7 +8,8 @@ The last part of the key picks the behaviour ("sk-ant-test-0000-<scenario>"):
   keyheader    refuses the Authorization header (401) and accepts x-api-key
   bad          refuses the key either way
   nofallback   400 while the request has "fallbacks" or the fallback beta header
-  nosummaries  400 while the request asks for summarised thinking
+  notitles     400 while the request asks for thinking titles
+  nosummaries  400 while the request asks to see any of the thinking
   noformat     400 while the request has both a JSON schema and web search; then prose around the JSON
   nosearch     400 while the request has any web search tool
   pause        first a paused turn (search in progress), then the answer when the turn is handed back
@@ -16,6 +17,10 @@ The last part of the key picks the behaviour ("sk-ant-test-0000-<scenario>"):
   busy         529 once, then a normal answer
   streamerror  a stream that fails with an overloaded error once, then a normal one
   search       an answer after search blocks, split over two text blocks
+  restart      a start of the JSON that was given up, then the whole answer in a block of its own
+  misfit       stop_reason "schema_enforcement_failed" with half an answer, every other time
+  misfits      the same every time
+  cutoff       stop_reason "max_tokens" with half an answer
   echo         an answer that describes the request that was sent
   slow         a normal answer after 3 seconds
 """
@@ -29,6 +34,8 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+TITLES_BETA = "thinking-display-titles-2026-12-01"
 SEEN = {}
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -110,7 +117,7 @@ def usage(searches=0):
             "cache_creation_input_tokens": 0, "server_tool_use": {"web_search_requests": searches}}
 
 
-def message(blocks, stop="end_turn", model="claude-opus-5-5", searches=0, extra=None):
+def message(blocks, model, stop="end_turn", searches=0, extra=None):
     body = {"id": "msg_mock", "type": "message", "role": "assistant", "model": model,
             "content": blocks, "stop_reason": stop, "usage": usage(searches)}
     if extra:
@@ -188,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/v1/models"):
             if self.allowed() is None:
                 return
-            return self.send(200, {"data": [{"id": "claude-opus-5-5"}], "has_more": False})
+            return self.send(200, {"data": [{"id": "claude-opus-5-6"}], "has_more": False})
         if url.path == "/images/search":
             if "Macintosh" not in self.headers.get("User-Agent", ""):
                 return self.raw(200, b"<html>mobile page without results</html>", "text/html")
@@ -273,8 +280,16 @@ class Handler(BaseHTTPRequestHandler):
         thinking = body.get("thinking")
         if thinking is not None and thinking.get("type") != "adaptive":
             problems.append("thinking must be adaptive")
-        if ("fallbacks" in body) != ("server-side-fallback-2026-07-01" in self.headers.get("anthropic-beta", "")):
+        display = (thinking or {}).get("display", "")
+        betas = [b.strip() for b in self.headers.get("anthropic-beta", "").split(",") if b.strip()]
+        if set(betas) - {FALLBACK_BETA, TITLES_BETA}:
+            problems.append("an unknown beta")
+        if ("fallbacks" in body) != (FALLBACK_BETA in betas):
             problems.append("fallbacks without its beta header (or the header without fallbacks)")
+        if (display == "titles") != (TITLES_BETA in betas):
+            problems.append("titles without their beta header (or the header without titles)")
+        if display and body.get("stream") is not True:
+            problems.append("notes nobody can see")
         fmt = (body.get("output_config") or {}).get("format")
         if fmt is not None and (fmt.get("type") != "json_schema" or not isinstance(fmt.get("schema"), dict)):
             problems.append("format")
@@ -284,12 +299,15 @@ class Handler(BaseHTTPRequestHandler):
         tools = body.get("tools") or []
         has_format = fmt is not None
         stream = body.get("stream") is True
+        model = body["model"]
         count = SEEN.get(scenario, 0)
         SEEN[scenario] = count + 1
 
         if scenario == "nofallback" and "fallbacks" in body:
             return self.error(400, "fallbacks: Extra inputs are not permitted")
-        if scenario == "nosummaries" and (thinking or {}).get("display"):
+        if scenario == "notitles" and TITLES_BETA in betas:
+            return self.error(400, "Unexpected value(s) `%s` for the `anthropic-beta` header." % TITLES_BETA)
+        if scenario == "nosummaries" and display:
             return self.error(400, "thinking.display: Extra inputs are not permitted")
         if scenario == "nosearch" and tools:
             return self.error(400, "tools.0: web search is not enabled for this organization (web_search)")
@@ -297,8 +315,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(529, "Overloaded", "overloaded_error", {"retry-after": "0"})
         if scenario == "refuse":
             if stream:
-                return self.sse([], stop="refusal")
-            return self.send(200, message([], stop="refusal", extra={"stop_details": {"type": "refusal"}}))
+                return self.sse(model, [], stop="refusal")
+            return self.send(200, message([], model, stop="refusal", extra={"stop_details": {"type": "refusal"}}))
 
         answer = self.answer(body, msgs, tools, effort, has_format)
         if scenario == "noformat":
@@ -307,29 +325,42 @@ class Handler(BaseHTTPRequestHandler):
             answer = "Here is what I found.\n\n```json\n" + answer + "\n```\nEnjoy the evening!"
         if scenario == "slow":
             time.sleep(3)
+        half = len(answer) // 2
+        stop = "end_turn"
+        if scenario == "misfits" or (scenario == "misfit" and count % 2 == 0):
+            answer, stop = answer[:half], "schema_enforcement_failed"
+        if scenario == "cutoff":
+            answer, stop = answer[:half], "max_tokens"
+        given_up = answer[:half] if scenario == "restart" else ""
         if stream:
             if scenario == "streamerror" and count == 0:
-                return self.sse([], error=True)
-            return self.sse(["Looking at the light first. ", "Now the fit."], answer=answer)
+                return self.sse(model, [], error=True)
+            # A title is one whole event ending in a line break, with empty ones between; a summary comes in pieces.
+            thoughts = {"titles": ["Reading the light in the photos.\n", "", "Weighing the navy against the room.\n"],
+                        "summarized": ["Looking at the light first. ", "Now the fit."]}.get(display, [""])
+            return self.sse(model, thoughts, answer=answer, stop=stop, given_up=given_up)
+        if given_up:
+            return self.send(200, message([text(given_up), text(answer)], model))
+        if stop != "end_turn":
+            return self.send(200, message([text(answer)], model, stop=stop))
         if scenario == "pause":
             if len(msgs) == 1:
                 return self.send(200, message([
                     {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "copper hop indiranagar"}},
-                ], stop="pause_turn", searches=1, extra={"container": {"id": "container_mock"}}))
+                ], model, stop="pause_turn", searches=1, extra={"container": {"id": "container_mock"}}))
             ok = msgs[1].get("role") == "assistant" and msgs[1]["content"][0].get("type") == "server_tool_use" \
                 and body.get("container") == "container_mock"
             if not ok:
                 return self.error(400, "mock: the paused turn was not handed back unchanged")
-            return self.send(200, message([text(answer)], searches=1))
+            return self.send(200, message([text(answer)], model, searches=1))
         if scenario == "search":
-            half = len(answer) // 2
             return self.send(200, message([
                 text("Let me look that up. {\"not\": \"the answer\"}"),
                 {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "copper hop"}},
                 {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": []},
                 text(answer[:half]), text(answer[half:]),
-            ], searches=2))
-        return self.send(200, message([text(answer)], searches=1 if tools else 0))
+            ], model, searches=2))
+        return self.send(200, message([text(answer)], model, searches=1 if tools else 0))
 
     def answer(self, body, msgs, tools, effort, has_format):
         """The answer for the task the request is for, as text."""
@@ -353,6 +384,7 @@ class Handler(BaseHTTPRequestHandler):
                 "format": has_format,
                 "stream": body.get("stream") is True,
                 "thinking": (body.get("thinking") or {}).get("display", ""),
+                "betas": self.headers.get("anthropic-beta", ""),
                 "images": len(images),
                 "jpeg": all(b["source"].get("media_type") == "image/jpeg" and b["source"].get("type") == "base64" for b in images),
                 "lastCached": (first_blocks[-1].get("cache_control") or {}).get("type", ""),
@@ -378,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
             return json.dumps(tag_answer(len(re.findall(r"^Item \d+ \(filed under", joined, re.M))))
         return json.dumps({"note": "no task found"})
 
-    def sse(self, thoughts, answer="", stop="end_turn", error=False):
+    def sse(self, model, thoughts, answer="", stop="end_turn", error=False, given_up=""):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -390,7 +422,7 @@ class Handler(BaseHTTPRequestHandler):
             data["type"] = kind
             self.wfile.write(("event: %s\ndata: %s\n\n" % (kind, json.dumps(data))).encode())
             self.wfile.flush()
-        ev("message_start", {"message": {"id": "msg_mock", "model": "claude-opus-5-5", "role": "assistant",
+        ev("message_start", {"message": {"id": "msg_mock", "model": model, "role": "assistant",
                                          "usage": {"input_tokens": 1200, "output_tokens": 1, "cache_read_input_tokens": 300,
                                                    "cache_creation_input_tokens": 0}}})
         if error:
@@ -401,13 +433,13 @@ class Handler(BaseHTTPRequestHandler):
             ev("content_block_delta", {"index": 0, "delta": {"type": "thinking_delta", "thinking": t}})
             time.sleep(0.05)
         ev("content_block_stop", {"index": 0})
-        if answer:
-            ev("content_block_start", {"index": 1, "content_block": {"type": "text", "text": ""}})
-            step = max(1, len(answer) // 6)
-            for i in range(0, len(answer), step):
-                ev("content_block_delta", {"index": 1, "delta": {"type": "text_delta", "text": answer[i:i + step]}})
+        for index, part in enumerate([p for p in (given_up, answer) if p], 1):
+            ev("content_block_start", {"index": index, "content_block": {"type": "text", "text": ""}})
+            step = max(1, len(part) // 6)
+            for i in range(0, len(part), step):
+                ev("content_block_delta", {"index": index, "delta": {"type": "text_delta", "text": part[i:i + step]}})
                 time.sleep(0.02)
-            ev("content_block_stop", {"index": 1})
+            ev("content_block_stop", {"index": index})
         ev("message_delta", {"delta": {"stop_reason": stop}, "usage": {"output_tokens": 640}})
         ev("message_stop", {})
 

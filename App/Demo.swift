@@ -86,8 +86,8 @@ enum Demo {
               season: "summer", notes: "rounded square frames in warm tortoiseshell; they suit an oval face", worn: 6),
     ]
 
-    /// What the stylist's thinking looks like while it works (for pictures of the waiting screens).
-    static let thinking = "Looking at the light first: a warm bulb overhead and some window light from the left, so the navy reads a touch deeper than it is. The shoulder seam sits right on the shoulder bone. The sleeves are long at the wrist, which makes the shirt look borrowed. Now the trousers: the break over the loafer is clean."
+    /// What the stylist says it is working on (for pictures of the waiting screens).
+    static let title = "Checking how the navy reads under the warm bulb."
 
     // MARK: The data
 

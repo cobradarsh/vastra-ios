@@ -50,17 +50,19 @@ enum J {
     static func dict(_ v: Any?) -> [String: Any] { (v as? [String: Any]) ?? [:] }
     static func dicts(_ v: Any?) -> [[String: Any]] { (v as? [Any])?.compactMap { $0 as? [String: Any] } ?? [] }
 
+    /// The JSON object a text consists of, with nothing around it.
+    static func whole(_ text: String) -> [String: Any]? {
+        guard let d = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    }
+
     /// The JSON object in a model's answer: the whole text, a ```json fence, or the outermost balanced {...}.
     static func object(in text: String) -> [String: Any]? {
-        func parse(_ s: String) -> [String: Any]? {
-            guard let d = s.data(using: .utf8) else { return nil }
-            return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
-        }
         let t = text.trimmed
-        if let o = parse(t) { return o }
+        if let o = whole(t) { return o }
         if let fence = t.range(of: "```json") ?? t.range(of: "```") {
             let rest = t[fence.upperBound...]
-            if let end = rest.range(of: "```"), let o = parse(String(rest[..<end.lowerBound])) { return o }
+            if let end = rest.range(of: "```"), let o = whole(String(rest[..<end.lowerBound])) { return o }
         }
         // Outermost balanced braces, ignoring braces inside strings.
         let chars = Array(t)
@@ -79,7 +81,7 @@ enum J {
                 depth += 1
             } else if c == "}", depth > 0 {
                 depth -= 1
-                if depth == 0, let s = start, let o = parse(String(chars[s...i])) { return o }
+                if depth == 0, let s = start, let o = whole(String(chars[s...i])) { return o }
             }
         }
         return nil

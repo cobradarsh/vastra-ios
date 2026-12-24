@@ -474,7 +474,7 @@ struct AskProgressCard: View {
                     }
                 }
             }
-            if let n = progress?.notes, !n.isEmpty { LiveNotes(text: n).padding(.top, 2) }
+            if let p = progress, !(p.title.isEmpty && p.notes.isEmpty) { LiveNotes(progress: p).padding(.top, 2) }
             Text("Usually one to two minutes. \(BackgroundTime.leaving(runsOn))").font(.system(size: 12)).foregroundColor(t.faint)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -18,6 +18,8 @@ enum Paths {
 
 enum Pref {
     static let model = "vs.model"
+    /// Set once a saved choice of model has moved on to its 5.6 version.
+    static let renewed56 = "vs.model.renewed56"
     static let workspace = "vs.workspace"
     static let keyHeader = "vs.keyHeader"
     static let theme = "vs.theme"
@@ -28,6 +30,7 @@ enum Pref {
 
     static func register() {
         d.register(defaults: [model: ClaudeModel.default, workspace: "", keyHeader: false, theme: Palette.defaultID, learn: true])
+        ClaudeModel.renewChoice(in: d, key: model, done: renewed56)
     }
 }
 

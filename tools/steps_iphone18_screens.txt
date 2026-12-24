@@ -5,6 +5,7 @@ cmd machine
 cmd state
 cmd secretcheck
 cmd keystate
+cmd model
 shot i00-first 0.5
 cmd demo?tab=mirror
 shot i01-mirror

@@ -262,7 +262,7 @@ enum Diag {
                     if savedChecks[id] == nil { savedChecks[id] = list[i] }
                     store.updateCheck(id) { $0.status = .running; $0.report = nil }
                     store.progress[id] = Progress(started: Date().addingTimeInterval(-14), stage: .styling,
-                                                  notes: Demo.thinking, searches: [], written: 0)
+                                                  title: Demo.title, searches: [], written: 0)
                 } else {
                     store.progress[id] = nil
                     if let saved = savedChecks.removeValue(forKey: id) { store.updateCheck(id) { $0 = saved } }
@@ -276,7 +276,7 @@ enum Diag {
                     if savedAsks[id] == nil { savedAsks[id] = list[i] }
                     store.updateAsk(id) { $0.status = .running; $0.stage = stage; $0.result = nil }
                     store.progress[id] = Progress(started: Date().addingTimeInterval(-23), stage: stage,
-                                                  notes: stage == .styling ? Demo.thinking : "",
+                                                  title: stage == .styling ? Demo.title : "",
                                                   searches: ["The Copper Hop Indiranagar", "The Copper Hop Indiranagar ambience dress code"], written: 0)
                 } else {
                     store.progress[id] = nil

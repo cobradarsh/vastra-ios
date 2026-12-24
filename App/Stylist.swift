@@ -46,6 +46,10 @@ extension Store {
         let gather = StreamGather { [weak self] got in
             MainActor.assumeIsolated {
                 guard let self = self, var p = self.progress[id] else { return }
+                if !got.title.isEmpty, got.title != p.title {
+                    p.title = got.title
+                    Diag.log("title chars=\(got.title.count) after \(Int(Date().timeIntervalSince(p.started))) s")
+                }
                 p.notes += got.notes
                 if p.notes.count > 1600 { p.notes = String(p.notes.suffix(1200)) }
                 p.written += got.written

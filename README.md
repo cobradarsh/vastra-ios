@@ -47,16 +47,18 @@ Moss, Velvet, Mocha, Lagoon and Jade (Me › Theme).
 ## Claude
 
 You add your own Claude API key in **Me** (kept in the keychain). Requests go straight from the phone to
-Anthropic's Messages API (raw HTTP; there is no Swift SDK): adaptive thinking with summaries (shown live as the
-stylist's notes), structured outputs for every answer, prompt caching, and the web search tool for venue research.
-Models: Opus 5.5 (default), Fable 5.2, Sonnet 5.5, Haiku 5.5. Every screen shows a cost estimate before you send.
-Rough costs with Opus 5.5 and a 15-piece wardrobe: an occasion about $0.35, a mirror check about $0.17,
-cataloguing about $0.01 a piece.
+Anthropic's Messages API (raw HTTP; there is no Swift SDK): adaptive thinking, shown live while the stylist works
+(short titles from the 5.6 models, beta `thinking-display-titles-2026-12-01`; summaries from the others), structured
+outputs for every answer, prompt caching, and the web search tool for venue research.
+Models: Opus 5.6 (default), Fable 5.2, Sonnet 5.6, Haiku 5.5, and the earlier Opus 5.5 and Sonnet 5.5. Every screen
+shows a cost estimate before you send. Rough costs with Opus and a 15-piece wardrobe: an occasion about $0.35, a
+mirror check about $0.17, cataloguing about $0.01 a piece.
 
 **Server-side refusal fallback is on** (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`): if
 Claude declines a request on safety grounds, Anthropic's server retries it on another Claude model by itself.
-Haiku has no fallback. An account that cannot use a feature (fallbacks, summaries, structured outputs, the newer
-search tool) gets the request again without it, one part at a time.
+Haiku has no fallback. An account that cannot use a feature (fallbacks, titles, summaries, structured outputs, the
+newer search tool) gets the request again without it, one part at a time. An answer that does not fit its format
+(`schema_enforcement_failed`) is thrown away and asked for once more; both are counted in the cost.
 
 ## What leaves the phone
 

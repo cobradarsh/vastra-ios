@@ -12,7 +12,9 @@ struct Toast: Identifiable, Equatable {
 struct Progress: Equatable {
     var started = Date()
     var stage: AskStage = .styling
-    /// The stylist's notes as it thinks (summarised), newest at the end.
+    /// What the stylist is working on, as a short line (the 5.6 models)...
+    var title = ""
+    /// ...or its notes as it thinks (summarised), newest at the end (the others).
     var notes = ""
     var searches: [String] = []
     /// How much of the answer has arrived (characters).
