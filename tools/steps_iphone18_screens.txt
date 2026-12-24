@@ -40,4 +40,6 @@ cmd addsample?category=upper&n=6
 waitfor 40 prepared 6 in
 cmd scroll?to=U7
 shot i10-new-pieces 1.5
+cmd toast?text=Added%206%20pieces
+shot i11-toast 0.5
 cmd state

@@ -119,7 +119,18 @@ mkdir -p "$DATA/Library/Caches"
 touch "$DATA/Library/Caches/vs-diag"       # turns the test hooks on; the app looks for it when it starts
 LOG="$DATA/Library/Caches/vs-diag.log"
 CMD="$DATA/Library/Caches/vs-diag-cmd"
-shot() { sleep "${2:-1.5}"; xcrun simctl io "$DEV" screenshot "$SHOTS/$1.png" >/dev/null 2>&1 || echo "screenshot $1 failed"; }
+# A slow machine can photograph the screen before it has changed: a picture equal to the one before is taken again.
+LAST=""
+shot() {
+    local f="$SHOTS/$1.png"
+    sleep "${2:-1.5}"
+    for _ in 1 2 3 4; do
+        xcrun simctl io "$DEV" screenshot "$f" >/dev/null 2>&1 || echo "screenshot $1 failed"
+        { [ -n "$LAST" ] && cmp -s "$LAST" "$f"; } || break
+        sleep 1.5
+    done
+    LAST="$f"
+}
 xcrun simctl terminate "$DEV" "$BID"
 sleep 2
 SIMCTL_CHILD_TZ=Asia/Kolkata xcrun simctl launch "$DEV" "$BID" -AppleLocale en_IN -AppleLanguages "(en-IN)"
