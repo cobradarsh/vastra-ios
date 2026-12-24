@@ -91,3 +91,7 @@ for one run: `pymobiledevice3 developer dvt launch com.cobradarsh.vastra --strea
 --env "VASTRA_DIAG_STEPS=demo?tab=mirror|wait?s=2|open?kind=check"`. `tools/phone.sh` drives the hooks on the jailbroken phone over SSH; `tools/phone_pass.sh
 tools/steps_basic.txt` runs one whole check while the phone is unlocked (demo data on every screen, the keychain,
 the iOS 16 picture paths, the real weather and venue-picture lookups) and takes the hooks away afterwards.
+
+`tools/iphone18.py` does the same over USB on a phone without a jailbreak. It needs pymobiledevice3, Developer Mode and
+a copy signed for development. `python tools/iphone18.py tools/steps_iphone18_screens.txt` photographs the main screens
+with demo data; `tools/steps_iphone18_away.txt` leaves the app for 50 seconds and checks that iOS lets the work carry on.
